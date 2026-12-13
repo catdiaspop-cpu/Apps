@@ -8,7 +8,7 @@ on:
       - arena/**
 
 permissions:
-  contents: read
+  contents: write
 
 concurrency:
   group: ios-build-${{ github.ref }}
@@ -54,6 +54,17 @@ jobs:
           cp -R "build/App.xcarchive/Products/Applications/AgentStudio.app" build/Payload/
           cd build
           zip -qr AgentStudio-unsigned.ipa Payload
+
+      - name: Publish build log
+        if: always()
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout -B debug-build-log
+          cp build.log debug-build-log.txt
+          git add debug-build-log.txt
+          git commit -m "Build log $GITHUB_RUN_NUMBER" || true
+          git push origin debug-build-log
 
       - name: Upload build log
         if: always()

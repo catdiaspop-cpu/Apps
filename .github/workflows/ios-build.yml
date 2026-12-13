@@ -64,7 +64,7 @@ jobs:
           cp build.log debug-build-log.txt
           git add debug-build-log.txt
           git commit -m "Build log $GITHUB_RUN_NUMBER" || true
-          git push origin debug-build-log
+          git push --force origin debug-build-log
 
       - name: Upload build log
         if: always()

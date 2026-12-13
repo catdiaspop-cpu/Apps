@@ -11,8 +11,10 @@ final class AppModel: ObservableObject {
     @Published var errorMessage: String?
     @Published var tokenUsage: TokenUsage?
     @Published var previewURL: URL?
+    @Published var jsOutput: [String] = []
 
     let workspace: WorkspaceStore
+    private let js: JSCEnvironment
     private var client: ProviderClient
     private var streamTask: Task<Void, Never>?
 
@@ -25,6 +27,7 @@ final class AppModel: ObservableObject {
         self.providerConfig = config
         self.client = ProviderClient(config: config)
         self.workspace = WorkspaceStore()
+        self.js = JSCEnvironment(workspace: self.workspace)
     }
 
     func loadModels() async {
@@ -65,6 +68,17 @@ final class AppModel: ObservableObject {
         isStreaming = true
         errorMessage = nil
         streamTask = Task { await runAgent() }
+    }
+
+    func buildApp() {
+        do {
+            let summary = try AgentTools.buildApp(workspace: workspace)
+            refreshWorkspace()
+            errorMessage = nil
+            jsOutput.append(summary)
+        } catch {
+            errorMessage = error.localizedDescription
+        }
     }
 
     func stop() {
@@ -136,9 +150,12 @@ final class AppModel: ObservableObject {
             for call in calls {
                 let result: String
                 do {
-                    result = try await AgentTools.execute(call, workspace: workspace)
+                    result = try await AgentTools.execute(call, workspace: workspace, jsEnvironment: js)
                 } catch {
                     result = "Ошибка инструмента: \(error.localizedDescription)"
+                }
+                if call.name == "run_js" {
+                    jsOutput.append(result)
                 }
                 messages.append(ChatMessage(role: .tool, content: result, toolCallID: call.id))
             }

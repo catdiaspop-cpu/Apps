@@ -188,31 +188,71 @@ struct WorkspaceView: View {
 
 struct PreviewView: View {
     @EnvironmentObject var model: AppModel
+    @State private var reloadToken = UUID()
+    @State private var consoleExpanded = false
+
+    private var indexURL: URL {
+        let dist = model.workspace.root.appendingPathComponent("dist/index.html")
+        if FileManager.default.fileExists(atPath: dist.path) { return dist }
+        return model.workspace.root.appendingPathComponent("index.html")
+    }
 
     var body: some View {
         NavigationStack {
-            Group {
+            VStack(spacing: 0) {
                 if let url = model.previewURL {
-                    WebPreview(url: url)
+                    WebPreview(url: url, reloadToken: reloadToken)
                 } else {
                     ContentUnavailableView(
                         "Нет превью",
                         systemImage: "play.rectangle",
-                        description: Text("Создайте index.html в workspace или откройте готовый файл.")
+                        description: Text("Соберите бандл или создайте index.html в workspace.")
                     )
+                }
+
+                if !model.jsOutput.isEmpty {
+                    DisclosureGroup("JS / сборка", isExpanded: $consoleExpanded) {
+                        ScrollView {
+                            VStack(alignment: .leading, spacing: 6) {
+                                ForEach(Array(model.jsOutput.suffix(6).enumerated()), id: \.offset) { _, line in
+                                    Text(line)
+                                        .font(.caption.monospaced())
+                                        .textSelection(.enabled)
+                                        .frame(maxWidth: .infinity, alignment: .leading)
+                                }
+                            }
+                            .padding(10)
+                        }
+                        .frame(maxHeight: 160)
+                    }
+                    .font(.caption)
+                    .padding(.horizontal)
+                    .padding(.bottom, 8)
                 }
             }
             .navigationTitle("Превью")
             .toolbar {
-                Button {
-                    let url = model.workspace.root.appendingPathComponent("index.html")
-                    if FileManager.default.fileExists(atPath: url.path) {
-                        model.previewURL = url
+                ToolbarItem(placement: .topBarLeading) {
+                    Button {
+                        model.buildApp()
+                        if FileManager.default.fileExists(atPath: indexURL.path) {
+                            model.previewURL = indexURL
+                            reloadToken = UUID()
+                        }
+                    } label: {
+                        Label("Собрать", systemImage: "hammer")
                     }
-                } label: {
-                    Image(systemName: "play")
                 }
-                .disabled(!FileManager.default.fileExists(atPath: model.workspace.root.appendingPathComponent("index.html").path))
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button {
+                        if FileManager.default.fileExists(atPath: indexURL.path) {
+                            model.previewURL = indexURL
+                            reloadToken = UUID()
+                        }
+                    } label: {
+                        Image(systemName: "arrow.clockwise")
+                    }
+                }
             }
         }
     }
@@ -220,13 +260,24 @@ struct PreviewView: View {
 
 struct WebPreview: UIViewRepresentable {
     let url: URL
+    var reloadToken: UUID = UUID()
 
     func makeUIView(context: Context) -> WKWebView {
         WKWebView()
     }
 
     func updateUIView(_ webView: WKWebView, context: Context) {
+        guard context.coordinator.loadedToken != reloadToken else { return }
+        context.coordinator.loadedToken = reloadToken
         webView.loadFileURL(url, allowingReadAccessTo: url.deletingLastPathComponent())
+    }
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator()
+    }
+
+    final class Coordinator {
+        var loadedToken: UUID?
     }
 }
 

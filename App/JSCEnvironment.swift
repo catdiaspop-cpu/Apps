@@ -69,9 +69,11 @@ final class JSCEnvironment {
             let payload = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:]
             return JSCEnvironment.handle(action: action, payload: payload, workspace: self.workspace, logs: self.logs)
         }
-        // JSContext не умеет KVC (setValue:forKey:) — используем setObject:forKey:
-        // с NSString-ключом; Swift-замыкание при этом становится JS-функцией.
-        context.setObject(bridge, forKey: "__bridge" as NSString)
+        // Swift-замыкание заворачиваем в JSValue и публикуем как глобальную функцию.
+        // (JSContext не умеет KVC — setValue:forKey: здесь выбрасывает исключение.)
+        if let value = JSValue(object: bridge, in: context) {
+            context.setObject(value, forKeyedSubscript: "__bridge")
+        }
         context.evaluateScript(prelude)
     }
 

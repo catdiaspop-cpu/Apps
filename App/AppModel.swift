@@ -85,7 +85,10 @@ final class AppModel: ObservableObject {
             var accumulators: [Int: (id: String, name: String, arguments: String)] = [:]
 
             do {
-                let requestMessages = messages.map { client.messageDictionary($0) }
+                var requestMessages: [[String: Any]] = []
+                for message in messages {
+                    requestMessages.append(client.messageDictionary(message))
+                }
                 for try await chunk in client.stream(
                     messages: requestMessages,
                     tools: AgentTools.definitions()

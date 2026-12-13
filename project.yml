@@ -25,3 +25,9 @@ targets:
         PRODUCT_NAME: AgentStudio
         INFOPLIST_KEY_CFBundleDisplayName: Agent Studio
         GENERATE_INFOPLIST_FILE: YES
+
+schemes:
+  AgentStudio:
+    build:
+      targets:
+        AgentStudio: all

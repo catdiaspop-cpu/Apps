@@ -9,6 +9,7 @@ on:
 
 permissions:
   contents: read
+  issues: write
 
 concurrency:
   group: ios-build-${{ github.ref }}
@@ -47,6 +48,24 @@ jobs:
           status=$?
           cat build.log
           exit $status
+
+      - name: Publish build log
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          echo "## Build log (run ${{ github.run_number }})" >> "$GITHUB_STEP_SUMMARY"
+          cat build.log >> "$GITHUB_STEP_SUMMARY" || true
+          {
+            echo "Workflow run: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_number }}"
+            echo
+            echo '```'
+            cat build.log
+            echo '```'
+          } > /tmp/body.md
+          gh issue create --repo "${{ github.repository }}" \
+            --title "build-log run ${{ github.run_number }} (${{ github.sha }})" \
+            --body-file /tmp/body.md || true
 
       - name: Package unsigned IPA
         run: |

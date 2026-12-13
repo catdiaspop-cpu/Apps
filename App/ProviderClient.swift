@@ -166,11 +166,23 @@ final class ProviderClient {
         }
         guard (200..<300).contains(http.statusCode) else {
             var message = "HTTP \(http.statusCode)"
+            var hasDetail = false
             if let data,
                let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
                let error = json["error"] as? [String: Any],
                let detail = error["message"] as? String {
                 message += ": \(detail)"
+                hasDetail = true
+            }
+            if !hasDetail {
+                switch http.statusCode {
+                case 401, 403:
+                    message += " — проверьте API-ключ"
+                case 404:
+                    message += " — проверьте адрес провайдера и название модели"
+                default:
+                    message += " — провайдер не смог обработать запрос"
+                }
             }
             throw ProviderError.http(status: http.statusCode, message: message)
         }

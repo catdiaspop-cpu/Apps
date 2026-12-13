@@ -44,42 +44,74 @@ struct ChatView: View {
     var body: some View {
         NavigationStack {
             ScrollView {
-                LazyVStack(alignment: .leading, spacing: 12) {
+                LazyVStack(alignment: .leading, spacing: 18) {
                     if model.messages.isEmpty {
-                        Text("Начните разговор. Агент сможет читать и изменять файлы в workspace.")
-                            .foregroundStyle(.secondary)
-                            .padding(.top, 24)
+                        EmptyState()
                     }
 
                     ForEach(model.messages) { message in
-                        MessageRow(message: message, toolName: toolNames[message.toolCallID ?? ""])
+                        MessageRow(
+                            message: message,
+                            toolName: toolNames[message.toolCallID ?? ""],
+                            isStreaming: model.isStreaming && message.id == model.messages.last?.id
+                        )
                     }
 
                     if model.isStreaming {
                         HStack(spacing: 8) {
-                            ProgressView()
-                                .controlSize(.small)
+                            ProgressView().controlSize(.small)
                             Text("Агент работает…")
+                                .font(.footnote)
                                 .foregroundStyle(.secondary)
                         }
-                        .padding(.leading, 4)
+                        .padding(.leading, 32)
                     }
                 }
-                .padding()
+                .padding(.horizontal, 16)
+                .padding(.vertical, 12)
             }
+            .scrollDismissesKeyboard(.interactively)
             .navigationTitle("Чат")
             .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Text(model.providerConfig.model.isEmpty ? "—" : model.providerConfig.model)
+                        .font(.caption.monospaced())
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .onReceive(NotificationCenter.default.publisher(for: .agentStudioSuggestion)) { note in
+                if let prompt = note.object as? String {
+                    model.send(prompt)
+                }
+            }
             .safeAreaInset(edge: .bottom) {
                 VStack(alignment: .leading, spacing: 8) {
                     if let error = model.errorMessage {
-                        Text(error)
-                            .font(.footnote)
-                            .foregroundStyle(.red)
+                        HStack(alignment: .top, spacing: 8) {
+                            Image(systemName: "exclamationmark.triangle.fill")
+                                .font(.footnote)
+                                .foregroundStyle(.orange)
+                            Text(error)
+                                .font(.footnote)
+                                .foregroundStyle(.secondary)
+                                .lineLimit(3)
+                            Spacer(minLength: 0)
+                            Button {
+                                model.errorMessage = nil
+                            } label: {
+                                Image(systemName: "xmark")
+                                    .font(.caption2)
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+                        .padding(10)
+                        .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 12))
                     }
 
                     HStack(alignment: .bottom, spacing: 8) {
                         TextEditor(text: $draft)
-                            .frame(minHeight: 44, maxHeight: 120)
+                            .frame(minHeight: 44, maxHeight: 110)
                             .overlay(alignment: .topLeading) {
                                 if draft.isEmpty {
                                     Text("Сообщение агенту…")
@@ -90,83 +122,141 @@ struct ChatView: View {
                                 }
                             }
                             .padding(8)
-                            .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 12))
+                            .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 14))
 
                         Button {
                             let text = draft
                             draft = ""
                             model.send(text)
                         } label: {
-                            Image(systemName: "arrow.up.circle.fill")
-                                .font(.title2)
+                            Image(systemName: "arrow.up")
+                                .font(.system(size: 15, weight: .semibold))
+                                .foregroundStyle(.white)
+                                .frame(width: 38, height: 38)
+                                .background(Color.accentColor, in: Circle())
                         }
                         .disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || model.isStreaming)
                     }
                 }
-                .padding(.horizontal)
-                .padding(.bottom, 8)
-            }
-            .alert("Ошибка", isPresented: Binding(
-                get: { model.errorMessage != nil },
-                set: { if !$0 { model.errorMessage = nil } }
-            )) {
-                Button("OK", role: .cancel) { model.errorMessage = nil }
-            } message: {
-                Text(model.errorMessage ?? "")
+                .padding(.horizontal, 16)
+                .padding(.bottom, 10)
             }
         }
     }
+
+    private func EmptyState() -> some View {
+        VStack(spacing: 14) {
+            Image(systemName: "bubble.left.and.bubble.right")
+                .font(.system(size: 42, weight: .light))
+                .foregroundStyle(Color.accentColor.opacity(0.55))
+            Text("Что нужно сделать?")
+                .font(.headline)
+            Text("Агент читает и правит файлы в workspace, ищет в сети и выполняет JavaScript в JSC.")
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+                .frame(maxWidth: 320)
+            VStack(spacing: 8) {
+                SuggestionButton(title: "Покажи содержимое workspace", prompt: "Покажи структуру папок и список файлов в workspace.")
+                SuggestionButton(title: "Собери React-приложение", prompt: "Собери приложение из workspace в dist и подготовь превью.")
+                SuggestionButton(title: "Запусти JS в JSC", prompt: "Выполни в JSC код, который через fs.list покажет корень workspace.")
+            }
+            .padding(.top, 4)
+        }
+        .padding(.vertical, 32)
+        .frame(maxWidth: .infinity)
+    }
+}
+
+struct SuggestionButton: View {
+    let title: String
+    let prompt: String
+
+    var body: some View {
+        Button {
+            NotificationCenter.default.post(name: .agentStudioSuggestion, object: prompt)
+        } label: {
+            HStack {
+                Image(systemName: "sparkles")
+                    .font(.caption)
+                    .foregroundStyle(Color.accentColor)
+                Text(title)
+                    .font(.subheadline)
+                Spacer(minLength: 0)
+                Image(systemName: "arrow.right")
+                    .font(.caption2)
+                    .foregroundStyle(.tertiary)
+            }
+            .padding(12)
+            .frame(maxWidth: .infinity)
+            .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 12))
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+extension Notification.Name {
+    static let agentStudioSuggestion = Notification.Name("agentStudioSuggestion")
 }
 
 struct MessageRow: View {
     let message: ChatMessage
     var toolName: String? = nil
+    var isStreaming = false
 
     var body: some View {
-        HStack(alignment: .top, spacing: 8) {
-            if message.role == .user {
-                Spacer(minLength: 40)
+        switch message.role {
+        case .user:
+            HStack {
+                Spacer(minLength: 72)
+                Text(message.content)
+                    .font(.subheadline)
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 10)
+                    .background(Color.accentColor, in: RoundedRectangle(cornerRadius: 18))
+                    .foregroundStyle(.white)
             }
-
-            VStack(alignment: message.role == .user ? .trailing : .leading, spacing: 6) {
-                if message.role == .tool {
-                    Text(toolName ?? "инструмент")
-                        .font(.caption2.weight(.semibold))
-                        .foregroundStyle(.secondary)
+        case .tool:
+            ToolResultCard(name: toolName ?? "инструмент", text: message.content)
+        case .assistant:
+            HStack(alignment: .top, spacing: 10) {
+                RoundedRectangle(cornerRadius: 11)
+                    .fill(Color.accentColor.opacity(0.14))
+                    .frame(width: 24, height: 24)
+                    .overlay(
+                        Image(systemName: "sparkles")
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(Color.accentColor)
+                    )
+                VStack(alignment: .leading, spacing: 8) {
                     if !message.content.isEmpty {
-                        Text(message.content)
-                            .font(.caption.monospaced())
-                            .textSelection(.enabled)
-                            .padding(10)
-                            .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 12))
-                            .foregroundStyle(Color(.label))
+                        Text(markdownText(message.content))
+                            .font(.subheadline)
+                            .foregroundStyle(.primary)
+                            .lineSpacing(3)
+                        if isStreaming {
+                            Text("▍")
+                                .font(.subheadline)
+                                .foregroundStyle(Color.accentColor)
+                        }
                     }
-                } else if !message.content.isEmpty {
-                    Text(markdownText(message.content))
-                        .textSelection(.enabled)
-                        .padding(12)
-                        .background(
-                            message.role == .user
-                                ? Color.accentColor
-                                : Color(.secondarySystemBackground),
-                            in: RoundedRectangle(cornerRadius: 16)
-                        )
-                        .foregroundStyle(message.role == .user ? Color.white : Color.primary)
-                }
-
-                if let toolCalls = message.toolCalls {
-                    ForEach(toolCalls) { call in
-                        Text("Вызов: \(call.name)")
-                            .font(.caption.monospaced())
-                            .padding(6)
-                            .background(Color(.tertiarySystemBackground), in: RoundedRectangle(cornerRadius: 8))
+                    if let calls = message.toolCalls, !calls.isEmpty {
+                        HStack(spacing: 6) {
+                            ForEach(calls) { call in
+                                Label(call.name, systemImage: "gearshape.2")
+                                    .font(.caption2.monospaced())
+                                    .padding(.horizontal, 8)
+                                    .padding(.vertical, 4)
+                                    .background(Color(.tertiarySystemBackground), in: Capsule())
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
                     }
                 }
-            }
-
-            if message.role != .user {
                 Spacer(minLength: 40)
             }
+        case .system:
+            EmptyView()
         }
     }
 
@@ -175,6 +265,49 @@ struct MessageRow: View {
             markdown: text,
             options: AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace)
         )) ?? AttributedString(text)
+    }
+}
+
+struct ToolResultCard: View {
+    let name: String
+    let text: String
+
+    private var lineCount: Int {
+        text.isEmpty ? 0 : text.split(separator: "\n").count
+    }
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 8) {
+            Image(systemName: "terminal")
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+                .padding(.top, 2)
+            VStack(alignment: .leading, spacing: 4) {
+                HStack {
+                    Text(name)
+                        .font(.caption2.weight(.semibold).monospaced())
+                        .foregroundStyle(Color.accentColor)
+                    if lineCount > 0 {
+                        Text("\(lineCount) строк")
+                            .font(.caption2)
+                            .foregroundStyle(.tertiary)
+                    }
+                }
+                if !text.isEmpty {
+                    ScrollView {
+                        Text(text)
+                            .font(.caption.monospaced())
+                            .lineSpacing(1)
+                            .textSelection(.enabled)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    .frame(maxHeight: 130)
+                }
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(10)
+        .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 12))
     }
 }
 
@@ -348,6 +481,9 @@ struct SettingsView: View {
                 TextField("Модель", text: $modelName)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
+                Text("Если провайдер вернёт 404 — модель недоступна; сначала нажмите «Загрузить модели».")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
             }
 
             Section {
@@ -368,7 +504,12 @@ struct SettingsView: View {
                 if model.models.isEmpty {
                     Text("Модели не загружены.")
                         .foregroundStyle(.secondary)
-                } else {
+                } else if !model.models.contains(where: { $0.id == modelName }) {
+                    Label("«\(modelName)» нет в каталоге этого провайдера", systemImage: "exclamationmark.circle")
+                        .font(.caption)
+                        .foregroundStyle(.orange)
+                }
+                if !model.models.isEmpty {
                     ForEach(model.models) { item in
                         VStack(alignment: .leading, spacing: 2) {
                             Text(item.id)

@@ -188,6 +188,11 @@ enum AgentTools {
     /// Собирает статический бандл: копирует entry-файл в dist/ и встраивает
     /// локальные скрипты и стили, а картинки переносит в dist/assets/.
     static func buildApp(workspace: WorkspaceStore) throws -> String {
+        if let react = try reactBundle(workspace: workspace) {
+            try workspace.mkdir("dist")
+            try workspace.write("dist/index.html", content: react)
+            return "Собран React-бандл: dist/index.html (React и Babel загружаются с CDN).\nОткройте вкладку «Превью»."
+        }
         let entry = try resolveEntry(workspace: workspace)
         let html = try workspace.read(entry.html)
         let bundle = try inlineReferences(html: html, workspace: workspace)
@@ -210,6 +215,46 @@ enum AgentTools {
         }
         lines.append("Откройте вкладку «Превью» и нажмите «Показать».")
         return lines.joined(separator: "\n")
+    }
+
+    /// Если в workspace лежит React-проект (package.json с react) и есть
+    /// single-file точка входа, собирает страницу с React и Babel из CDN.
+    private static func reactBundle(workspace: WorkspaceStore) throws -> String? {
+        guard let packageJSON = try? workspace.read("package.json"),
+              packageJSON.lowercased().contains("\"react\"") else { return nil }
+        guard let entry = ["src/index.jsx", "src/index.js", "src/App.jsx", "src/App.js"]
+            .first(where: { (try? workspace.read($0)) != nil }),
+              let code = try? workspace.read(entry) else { return nil }
+        let withoutImports = code
+            .split(separator: "\n")
+            .filter { !String($0).trimmingCharacters(in: .whitespaces).hasPrefix("import ") }
+            .joined(separator: "\n")
+
+        var styles = ""
+        for css in ["src/index.css", "src/styles.css", "src/App.css"] {
+            if let content = try? workspace.read(css) {
+                styles += "\n<style>\n" + content + "\n</style>\n"
+            }
+        }
+
+        return """
+        <!doctype html>
+        <html lang="ru">
+        <head>
+          <meta charset="utf-8" />
+          <meta name="viewport" content="width=device-width, initial-scale=1" />
+        \(styles)      <script src="https://unpkg.com/react@18/umd/react.production.min.js" crossorigin></script>
+          <script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js" crossorigin></script>
+          <script src="https://unpkg.com/@babel/standalone@7/babel.min.js"></script>
+        </head>
+        <body>
+          <div id="root"></div>
+          <script type="text/babel" data-presets="react">
+        \(withoutImports)
+          </script>
+        </body>
+        </html>
+        """
     }
 
     private struct Entry {

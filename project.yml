@@ -1,0 +1,27 @@
+name: AgentStudio
+
+options:
+  bundleIdPrefix: com.example
+  deploymentTarget:
+    iOS: "17.0"
+  createIntermediateGroups: true
+  generateEmptyDirectories: true
+
+settings:
+  base:
+    SWIFT_VERSION: "5.9"
+    IPHONEOS_DEPLOYMENT_TARGET: "17.0"
+    TARGETED_DEVICE_FAMILY: "1,2"
+
+targets:
+  AgentStudio:
+    type: application
+    platform: iOS
+    sources:
+      - App
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.example.agentstudio
+        PRODUCT_NAME: AgentStudio
+        INFOPLIST_KEY_CFBundleDisplayName: Agent Studio
+        GENERATE_INFOPLIST_FILE: YES

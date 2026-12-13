@@ -1,0 +1,298 @@
+import SwiftUI
+import WebKit
+
+struct RootView: View {
+    @EnvironmentObject var model: AppModel
+
+    var body: some View {
+        TabView {
+            ChatView()
+                .tabItem {
+                    Label("Чат", systemImage: "bubble.left.and.bubble.right")
+                }
+            WorkspaceView()
+                .tabItem {
+                    Label("Файлы", systemImage: "folder")
+                }
+            PreviewView()
+                .tabItem {
+                    Label("Превью", systemImage: "play.rectangle")
+                }
+            SettingsView()
+                .tabItem {
+                    Label("Провайдер", systemImage: "gearshape")
+                }
+        }
+    }
+}
+
+struct ChatView: View {
+    @EnvironmentObject var model: AppModel
+    @State private var draft = ""
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 12) {
+                    if model.messages.isEmpty {
+                        Text("Начните разговор. Агент сможет читать и изменять файлы в workspace.")
+                            .foregroundStyle(.secondary)
+                            .padding(.top, 24)
+                    }
+
+                    ForEach(model.messages) { message in
+                        MessageRow(message: message)
+                    }
+
+                    if model.isStreaming {
+                        HStack(spacing: 8) {
+                            ProgressView()
+                                .controlSize(.small)
+                            Text("Агент работает…")
+                                .foregroundStyle(.secondary)
+                        }
+                        .padding(.leading, 4)
+                    }
+                }
+                .padding()
+            }
+            .navigationTitle("Чат")
+            .navigationBarTitleDisplayMode(.inline)
+            .safeAreaInset(edge: .bottom) {
+                VStack(alignment: .leading, spacing: 8) {
+                    if let error = model.errorMessage {
+                        Text(error)
+                            .font(.footnote)
+                            .foregroundStyle(.red)
+                    }
+
+                    HStack(alignment: .bottom, spacing: 8) {
+                        TextEditor(text: $draft)
+                            .frame(minHeight: 44, maxHeight: 120)
+                            .overlay(alignment: .topLeading) {
+                                if draft.isEmpty {
+                                    Text("Сообщение агенту…")
+                                        .foregroundStyle(.secondary)
+                                        .padding(.horizontal, 5)
+                                        .padding(.vertical, 8)
+                                        .allowsHitTesting(false)
+                                }
+                            }
+                            .padding(8)
+                            .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 12))
+
+                        Button {
+                            let text = draft
+                            draft = ""
+                            model.send(text)
+                        } label: {
+                            Image(systemName: "arrow.up.circle.fill")
+                                .font(.title2)
+                        }
+                        .disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || model.isStreaming)
+                    }
+                }
+                .padding(.horizontal)
+                .padding(.bottom, 8)
+            }
+            .alert("Ошибка", isPresented: Binding(
+                get: { model.errorMessage != nil },
+                set: { if !$0 { model.errorMessage = nil } }
+            )) {
+                Button("OK", role: .cancel) { model.errorMessage = nil }
+            } message: {
+                Text(model.errorMessage ?? "")
+            }
+        }
+    }
+}
+
+struct MessageRow: View {
+    let message: ChatMessage
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 8) {
+            if message.role == .user {
+                Spacer(minLength: 40)
+            }
+
+            VStack(alignment: message.role == .user ? .trailing : .leading, spacing: 6) {
+                if !message.content.isEmpty {
+                    Text(markdownText(message.content))
+                        .textSelection(.enabled)
+                        .padding(12)
+                        .background(
+                            message.role == .user
+                                ? Color.accentColor
+                                : Color(.secondarySystemBackground),
+                            in: RoundedRectangle(cornerRadius: 16)
+                        )
+                        .foregroundStyle(message.role == .user ? Color.white : Color.primary)
+                }
+
+                if let toolCalls = message.toolCalls {
+                    ForEach(toolCalls) { call in
+                        Text("Вызов: \(call.name)")
+                            .font(.caption.monospaced())
+                            .padding(6)
+                            .background(Color(.tertiarySystemBackground), in: RoundedRectangle(cornerRadius: 8))
+                    }
+                }
+            }
+
+            if message.role != .user {
+                Spacer(minLength: 40)
+            }
+        }
+    }
+
+    private func markdownText(_ text: String) -> AttributedString {
+        (try? AttributedString(
+            markdown: text,
+            options: AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace)
+        )) ?? AttributedString(text)
+    }
+}
+
+struct WorkspaceView: View {
+    @EnvironmentObject var model: AppModel
+
+    var body: some View {
+        NavigationStack {
+            Group {
+                if model.workspaceEntries.isEmpty {
+                    ContentUnavailableView(
+                        "Workspace пуст",
+                        systemImage: "folder",
+                        description: Text("Агент создаст файлы при первой задаче.")
+                    )
+                } else {
+                    List(model.workspaceEntries) { entry in
+                        Label(entry.name, systemImage: entry.isDirectory ? "folder" : "doc.text")
+                            .badge(entry.isDirectory ? nil : Text(entry.path))
+                    }
+                }
+            }
+            .navigationTitle("Файлы")
+            .toolbar {
+                Button {
+                    model.refreshWorkspace()
+                } label: {
+                    Image(systemName: "arrow.clockwise")
+                }
+            }
+        }
+    }
+}
+
+struct PreviewView: View {
+    @EnvironmentObject var model: AppModel
+
+    var body: some View {
+        NavigationStack {
+            Group {
+                if let url = model.previewURL {
+                    WebPreview(url: url)
+                } else {
+                    ContentUnavailableView(
+                        "Нет превью",
+                        systemImage: "play.rectangle",
+                        description: Text("Создайте index.html в workspace или откройте готовый файл.")
+                    )
+                }
+            }
+            .navigationTitle("Превью")
+            .toolbar {
+                Button {
+                    let url = model.workspace.root.appendingPathComponent("index.html")
+                    if FileManager.default.fileExists(atPath: url.path) {
+                        model.previewURL = url
+                    }
+                } label: {
+                    Image(systemName: "play")
+                }
+                .disabled(!FileManager.default.fileExists(atPath: model.workspace.root.appendingPathComponent("index.html").path))
+            }
+        }
+    }
+}
+
+struct WebPreview: UIViewRepresentable {
+    let url: URL
+
+    func makeUIView(context: Context) -> WKWebView {
+        WKWebView()
+    }
+
+    func updateUIView(_ webView: WKWebView, context: Context) {
+        webView.loadFileURL(url, allowingReadAccessTo: url.deletingLastPathComponent())
+    }
+}
+
+struct SettingsView: View {
+    @EnvironmentObject var model: AppModel
+    @State private var baseURL: String
+    @State private var apiKey: String
+    @State private var modelName: String
+    @State private var isLoading = false
+
+    init() {
+        let config = UserDefaults.standard.string(forKey: "providerBaseURL")
+            ?? "https://api.openai.com/v1"
+        let model = UserDefaults.standard.string(forKey: "providerModel")
+            ?? "gpt-4o-mini"
+        _baseURL = State(initialValue: config)
+        _apiKey = State(initialValue: "")
+        _modelName = State(initialValue: model)
+    }
+
+    var body: some View {
+        Form {
+            Section("Провайдер") {
+                TextField("Base URL", text: $baseURL)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                SecureField("API key", text: $apiKey)
+                TextField("Модель", text: $modelName)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+            }
+
+            Section {
+                Button("Сохранить") {
+                    model.saveProvider(baseURL: baseURL, apiKey: apiKey, model: modelName)
+                }
+                Button("Загрузить модели") {
+                    isLoading = true
+                    Task {
+                        await model.loadModels()
+                        isLoading = false
+                    }
+                }
+                .disabled(isLoading)
+            }
+
+            Section("Доступные модели") {
+                if model.models.isEmpty {
+                    Text("Модели не загружены.")
+                        .foregroundStyle(.secondary)
+                } else {
+                    ForEach(model.models) { item in
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(item.id)
+                            if item.reasoning {
+                                Text("Рассуждения: поддерживаются")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
+                            Text(item.parameters.joined(separator: " · "))
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                }
+            }
+        }
+        .navigationTitle("Провайдер")
+    }
+}

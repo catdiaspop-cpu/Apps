@@ -67,9 +67,9 @@ final class JSCEnvironment {
         let bridge = { (action: String, payloadJSON: String) -> String in
             let data = payloadJSON.data(using: .utf8) ?? Data()
             let payload = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:]
-            return JSCEnvironment.handle(action: action, payload: payload, workspace: workspace, logs: logs)
+            return JSCEnvironment.handle(action: action, payload: payload, workspace: self.workspace, logs: self.logs)
         }
-        context.setValue(bridge, forKey: "__bridge" as NSString)
+        context.setValue(bridge, forKey: "__bridge")
         context.evaluateScript(prelude)
     }
 

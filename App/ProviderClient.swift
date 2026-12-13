@@ -48,7 +48,7 @@ final class ProviderClient {
         AsyncThrowingStream { continuation in
             Task {
                 do {
-                    var body: [String: Any] = [
+                    let body: [String: Any] = [
                         "model": config.model,
                         "messages": messages.map(messageDictionary),
                         "stream": true,

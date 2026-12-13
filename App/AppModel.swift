@@ -21,7 +21,7 @@ final class AppModel: ObservableObject {
         let baseURL = defaults.string(forKey: "providerBaseURL") ?? ProviderConfig().baseURL
         let model = defaults.string(forKey: "providerModel") ?? ProviderConfig().model
         let key = KeychainStore.load(account: "apiKey") ?? ""
-        var config = ProviderConfig(baseURL: baseURL, apiKey: key, model: model)
+        let config = ProviderConfig(baseURL: baseURL, apiKey: key, model: model)
         self.providerConfig = config
         self.client = ProviderClient(config: config)
         self.workspace = WorkspaceStore()
@@ -85,8 +85,9 @@ final class AppModel: ObservableObject {
             var accumulators: [Int: (id: String, name: String, arguments: String)] = [:]
 
             do {
+                let requestMessages = messages.map { client.messageDictionary($0) }
                 for try await chunk in client.stream(
-                    messages: messages.map { client.messageDictionary($0) },
+                    messages: requestMessages,
                     tools: AgentTools.definitions()
                 ) {
                     if !chunk.text.isEmpty {
@@ -134,8 +135,13 @@ final class AppModel: ObservableObject {
             }
 
             for call in calls {
-                let result = await AgentTools.execute(call, workspace: workspace)
-                messages.append(ChatMessage(role: .tool, toolCallID: call.id, content: result))
+                let result: String
+                do {
+                    result = try await AgentTools.execute(call, workspace: workspace)
+                } catch {
+                    result = "Ошибка инструмента: \(error.localizedDescription)"
+                }
+                messages.append(ChatMessage(role: .tool, content: result, toolCallID: call.id))
             }
         }
 

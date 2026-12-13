@@ -1,3 +1,4 @@
+import Foundation
 import Security
 
 enum KeychainStore {
@@ -52,9 +53,11 @@ enum KeychainStore {
     }
 }
 
-enum KeychainError: LocalizedError {
+enum KeychainError: Error {
     case unhandled(OSStatus)
+}
 
+extension KeychainError: LocalizedError {
     var errorDescription: String? {
         switch self {
         case .unhandled(let status):

@@ -31,6 +31,16 @@ struct ChatView: View {
     @EnvironmentObject var model: AppModel
     @State private var draft = ""
 
+    private var toolNames: [String: String] {
+        var names: [String: String] = [:]
+        for message in model.messages {
+            for call in message.toolCalls ?? [] {
+                names[call.id] = call.name
+            }
+        }
+        return names
+    }
+
     var body: some View {
         NavigationStack {
             ScrollView {
@@ -42,7 +52,7 @@ struct ChatView: View {
                     }
 
                     ForEach(model.messages) { message in
-                        MessageRow(message: message)
+                        MessageRow(message: message, toolName: toolNames[message.toolCallID ?? ""])
                     }
 
                     if model.isStreaming {
@@ -110,6 +120,7 @@ struct ChatView: View {
 
 struct MessageRow: View {
     let message: ChatMessage
+    var toolName: String? = nil
 
     var body: some View {
         HStack(alignment: .top, spacing: 8) {
@@ -118,7 +129,19 @@ struct MessageRow: View {
             }
 
             VStack(alignment: message.role == .user ? .trailing : .leading, spacing: 6) {
-                if !message.content.isEmpty {
+                if message.role == .tool {
+                    Text(toolName ?? "инструмент")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                    if !message.content.isEmpty {
+                        Text(message.content)
+                            .font(.caption.monospaced())
+                            .textSelection(.enabled)
+                            .padding(10)
+                            .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 12))
+                            .foregroundStyle(Color(.label))
+                    }
+                } else if !message.content.isEmpty {
                     Text(markdownText(message.content))
                         .textSelection(.enabled)
                         .padding(12)

@@ -8,7 +8,7 @@ on:
       - arena/**
 
 permissions:
-  contents: read
+  contents: write
 
 concurrency:
   group: ios-build-${{ github.ref }}
@@ -47,6 +47,18 @@ jobs:
           status=$?
           cat build.log
           exit $status
+
+      - name: Publish build log
+        if: always()
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          branch="debug-log-${{ github.run_number }}"
+          git checkout -B "$branch"
+          cp build.log "debug-log-${{ github.run_number }}.txt"
+          git add "debug-log-${{ github.run_number }}.txt"
+          git commit -m "Build log $GITHUB_RUN_NUMBER" || true
+          git push origin "$branch"
 
       - name: Package unsigned IPA
         run: |

@@ -213,6 +213,7 @@ struct PreviewView: View {
     @EnvironmentObject var model: AppModel
     @State private var reloadToken = UUID()
     @State private var consoleExpanded = false
+    @State private var script = ""
 
     private var indexURL: URL {
         let dist = model.workspace.root.appendingPathComponent("dist/index.html")
@@ -233,7 +234,7 @@ struct PreviewView: View {
                     )
                 }
 
-                if !model.jsOutput.isEmpty {
+                if !model.jsOutput.isEmpty || !script.isEmpty {
                     DisclosureGroup("JS / сборка", isExpanded: $consoleExpanded) {
                         ScrollView {
                             VStack(alignment: .leading, spacing: 6) {
@@ -252,6 +253,22 @@ struct PreviewView: View {
                     .padding(.horizontal)
                     .padding(.bottom, 8)
                 }
+
+                HStack(spacing: 8) {
+                    TextField("JS: fs.list(\"\")", text: $script)
+                        .textFieldStyle(.roundedBorder)
+                        .font(.caption.monospaced())
+                        .autocorrectionDisabled()
+                    Button("Запустить") {
+                        model.runJavaScript(script)
+                        script = ""
+                        consoleExpanded = true
+                    }
+                    .font(.caption)
+                    .disabled(script.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                }
+                .padding(.horizontal)
+                .padding(.bottom, 8)
             }
             .navigationTitle("Превью")
             .toolbar {

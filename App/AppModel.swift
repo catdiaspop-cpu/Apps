@@ -70,6 +70,19 @@ final class AppModel: ObservableObject {
         streamTask = Task { await runAgent() }
     }
 
+    func runJavaScript(_ script: String) {
+        let trimmed = script.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        let result = js.run(trimmed)
+        if let error = result.error {
+            jsOutput.append("Ошибка JS: \(error)")
+        } else if result.output.isEmpty {
+            jsOutput.append("JS выполнился без вывода.")
+        } else {
+            jsOutput.append(result.output)
+        }
+    }
+
     func buildApp() {
         do {
             let summary = try AgentTools.buildApp(workspace: workspace)

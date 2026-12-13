@@ -48,7 +48,7 @@ final class JSCEnvironment {
         var parts: [String] = []
         if let error, !error.isEmpty {
             parts.append("Ошибка: \(error)")
-        } else if let value, !value.isUndefined && !value.isNull {
+        } else if let value, !value.isUndefined, !value.isNull {
             if let text = Self.describe(value), !text.isEmpty, text != "undefined" {
                 parts.append(text)
             }
@@ -60,15 +60,16 @@ final class JSCEnvironment {
         return JSCRunResult(output: parts.joined(separator: "\n"), error: error, duration: duration)
     }
 
-    // MARK: - Мост
+    // MARK: - Мост JS <-> Swift
 
     private func installBridge() {
-        let bridge = JSValue(functionWithBlock: { (_, action, payload, _, _, _, _, _, _, _, _) in
-            let action = action?.toString() ?? ""
-            let payload = payload?.toDictionary() ?? [:]
+        // Один Swift-колбэк: JS передаёт действие и JSON-строку аргументов.
+        let bridge = { (action: String, payloadJSON: String) -> String in
+            let data = payloadJSON.data(using: .utf8) ?? Data()
+            let payload = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:]
             return JSCEnvironment.handle(action: action, payload: payload, workspace: workspace, logs: logs)
-        })
-        context.setObject(bridge, forKeyedSubscript: "__agentBridge")
+        }
+        context.setValue(bridge, forKey: "__bridge" as NSString)
         context.evaluateScript(prelude)
     }
 
@@ -127,7 +128,10 @@ final class JSCEnvironment {
         let text = value.toString() ?? ""
         if text == "[object Object]" {
             if let dictionary = value.toDictionary() {
-                if let data = try? JSONSerialization.data(withJSONObject: dictionary, options: [.fragmentsAllowed]),
+                let stringKeys = Dictionary(uniqueKeysWithValues: dictionary.map { key, item in
+                    (key as? String ?? String(describing: key), item)
+                })
+                if let data = try? JSONSerialization.data(withJSONObject: stringKeys, options: [.fragmentsAllowed]),
                    let json = String(data: data, encoding: .utf8) {
                     return json
                 }
@@ -143,15 +147,21 @@ final class JSCEnvironment {
         """
         (function () {
           function call(action, payload) {
-            const parsed = JSON.parse(__agentBridge(action, payload || {}));
+            const raw = __bridge(action, payload === undefined ? "{}" : JSON.stringify(payload));
+            const parsed = JSON.parse(raw);
             if (!parsed.ok) { throw new Error(parsed.error || "bridge error"); }
             return parsed.result;
           }
+          function format(args) {
+            return Array.prototype.map.call(args, function (value) {
+              return typeof value === "string" ? value : JSON.stringify(value);
+            }).join(" ");
+          }
           globalThis.console = {
-            log: function () { call("log", { level: "log", message: Array.prototype.map.call(arguments, String).join(" ") }); },
-            info: function () { call("log", { level: "info", message: Array.prototype.map.call(arguments, String).join(" ") }); },
-            warn: function () { call("log", { level: "warn", message: Array.prototype.map.call(arguments, String).join(" ") }); },
-            error: function () { call("log", { level: "error", message: Array.prototype.map.call(arguments, String).join(" ") }); }
+            log: function () { call("log", { level: "log", message: format(arguments) }); },
+            info: function () { call("log", { level: "info", message: format(arguments) }); },
+            warn: function () { call("log", { level: "warn", message: format(arguments) }); },
+            error: function () { call("log", { level: "error", message: format(arguments) }); }
           };
           globalThis.fs = {
             read: function (path) { return call("fs.read", { path: String(path) }).content; },
@@ -159,7 +169,7 @@ final class JSCEnvironment {
             list: function (path) { return call("fs.list", { path: path === undefined ? "" : String(path) }); },
             mkdir: function (path) { call("fs.mkdir", { path: String(path) }); },
             remove: function (path) { call("fs.remove", { path: String(path) }); },
-            exists: function (path) { return call("fs.exists", { path: String(path) }); }
+            exists: function (path) { return call("fs.exists", { path: String(path) }).exists; }
           };
         })();
         """

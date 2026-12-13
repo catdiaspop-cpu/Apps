@@ -18,6 +18,7 @@ final class JSCEnvironment {
     private let context: JSContext
     private let workspace: WorkspaceStore
     private let logs = JSCLogBuffer()
+    private var bridgeInstalled = false
 
     init(workspace: WorkspaceStore) {
         self.workspace = workspace
@@ -39,6 +40,9 @@ final class JSCEnvironment {
     func run(_ script: String) -> JSCRunResult {
         let started = Date()
         logs.entries.removeAll()
+        guard bridgeInstalled else {
+            return JSCRunResult(output: "", error: "Мост JSC не установлен.", duration: 0)
+        }
         context.exception = nil
 
         let value = context.evaluateScript(script)
@@ -72,9 +76,10 @@ final class JSCEnvironment {
         // Swift-замыкание заворачиваем в JSValue и публикуем как глобальную функцию.
         // (JSContext не умеет KVC — setValue:forKey: здесь выбрасывает исключение.)
         if let value = JSValue(object: bridge, in: context) {
-            context.setObject(value, forKeyedSubscript: "__bridge")
+            context.setObject(value, forKeyedSubscript: "__bridge" as NSString)
         }
         context.evaluateScript(prelude)
+        bridgeInstalled = context.objectForKeyedSubscript("__bridge") != nil
     }
 
     private static func handle(action: String, payload: [String: Any], workspace: WorkspaceStore, logs: JSCLogBuffer) -> String {

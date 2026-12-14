@@ -73,8 +73,12 @@ final class PyodideRunner {
 
     func run(_ code: String) async throws -> String {
         try await ensureReady()
-        let literal = try Self.jsLiteral(code)
-        let raw = try await webView.evaluateJavaScript("window.__agentPython.run(\(literal))")
+        let raw = try await webView.callAsyncJavaScript(
+            "window.__agentPython.run(code)",
+            arguments: ["code": code],
+            in: nil,
+            in: .page
+        )
         guard let text = raw as? String else { throw PyodideError.noResult }
         guard let data = text.data(using: .utf8),
               let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return text }
@@ -104,13 +108,5 @@ final class PyodideRunner {
             }
         }
         throw PyodideError.timeout
-    }
-
-    private static func jsLiteral(_ string: String) throws -> String {
-        let data = try JSONSerialization.data(withJSONObject: [string])
-        guard let array = String(data: data, encoding: .utf8), array.count >= 2 else {
-            throw PyodideError.noResult
-        }
-        return String(array.dropFirst().dropLast())
     }
 }

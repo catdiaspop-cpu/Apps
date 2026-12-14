@@ -43,22 +43,36 @@ final class ProviderClient {
 
     func stream(
         messages: [ChatMessage],
-        tools: [[String: Any]]
+        tools: [[String: Any]],
+        notice: ((String) -> Void)? = nil
     ) -> AsyncThrowingStream<StreamChunk, Error> {
         AsyncThrowingStream { continuation in
             Task {
                 do {
-                    try await perform(continuation, messages: messages, tools: tools)
+                    try await perform(continuation, messages: messages, tools: tools, toolChoice: true)
                 } catch let error as ProviderError {
-                    // Некоторые модели не умеют function calling: пробуем без tools.
                     guard case .http(let status, let message) = error,
                           status == 400,
                           message.lowercased().contains("tool") else {
                         continuation.finish(throwing: error)
                         return
                     }
+                    // Шаг 1: та же выдача, но без tool_choice.
                     do {
-                        try await perform(continuation, messages: messages, tools: nil)
+                        try await perform(continuation, messages: messages, tools: tools, toolChoice: false)
+                        return
+                    } catch let retryError as ProviderError {
+                        guard case .http(let retryStatus, let retryMessage) = retryError,
+                              retryStatus == 400,
+                              retryMessage.lowercased().contains("tool") else {
+                            continuation.finish(throwing: retryError)
+                            return
+                        }
+                    }
+                    // Шаг 2: модель вообще без function calling.
+                    notice?("Выбранная модель не поддерживает инструменты — поиск, JS и доступ к файлам в этом ответе недоступны.")
+                    do {
+                        try await perform(continuation, messages: messages, tools: nil, toolChoice: false)
                     } catch {
                         continuation.finish(throwing: error)
                     }
@@ -70,7 +84,8 @@ final class ProviderClient {
     private func perform(
         _ continuation: AsyncThrowingStream<StreamChunk, Error>.Continuation,
         messages: [ChatMessage],
-        tools: [[String: Any]]?
+        tools: [[String: Any]]?,
+        toolChoice: Bool
     ) async throws {
         var body: [String: Any] = [
             "model": config.model,
@@ -79,7 +94,7 @@ final class ProviderClient {
         ]
         if let tools {
             body["tools"] = tools
-            body["tool_choice"] = "auto"
+            if toolChoice { body["tool_choice"] = "auto" }
         }
 
         let bodyData = try JSONSerialization.data(withJSONObject: body)

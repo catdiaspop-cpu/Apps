@@ -19,6 +19,7 @@ final class JSCEnvironment {
     private let workspace: WorkspaceStore
     private let logs = JSCLogBuffer()
     private var bridgeInstalled = false
+    private var preludeError: String?
     private(set) var bridgeStatus = "не проверен"
 
     init(workspace: WorkspaceStore) {
@@ -46,6 +47,9 @@ final class JSCEnvironment {
         }
         context.exception = nil
 
+        if let preludeError, !preludeError.isEmpty {
+            return JSCRunResult(output: "", error: "Инициализация JS не удалась: \(preludeError)", duration: 0)
+        }
         let value = context.evaluateScript(script)
         let error = context.exception?.toString()
         let duration = Date().timeIntervalSince(started)
@@ -81,7 +85,14 @@ final class JSCEnvironment {
         }
         context.evaluateScript(prelude)
         bridgeInstalled = context.objectForKeyedSubscript("__bridge") != nil
-        bridgeStatus = bridgeInstalled ? "мост доступен" : "мост не установлен"
+        preludeError = context.exception?.toString()
+        if bridgeInstalled, preludeError == nil {
+            bridgeStatus = "мост доступен"
+        } else if bridgeInstalled {
+            bridgeStatus = "мост есть, но JS-контекст не инициализирован"
+        } else {
+            bridgeStatus = "мост не установлен"
+        }
     }
 
     private static func handle(action: String, payload: [String: Any], workspace: WorkspaceStore, logs: JSCLogBuffer) -> String {

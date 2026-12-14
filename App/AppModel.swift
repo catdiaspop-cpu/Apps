@@ -131,7 +131,8 @@ final class AppModel: ObservableObject {
             do {
                 for try await chunk in client.stream(
                     messages: messages,
-                    tools: AgentTools.definitions()
+                    tools: AgentTools.definitions(),
+                    notice: { [weak self] text in self?.errorMessage = text }
                 ) {
                     if !chunk.text.isEmpty {
                         accumulated += chunk.text

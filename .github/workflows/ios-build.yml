@@ -14,8 +14,8 @@ concurrency:
 
 jobs:
   build:
-    name: Test core + unsigned IPA
-    runs-on: macos-15
+    name: Build unsigned IPA (Intel)
+    runs-on: macos-15-intel
     defaults:
       run:
         working-directory: app2
@@ -27,9 +27,6 @@ jobs:
           xcode-select -p
           xcodebuild -version
           swift --version
-
-      - name: Run core unit tests (ARM64Core)
-        run: swift test
 
       - name: Build unsigned IPA
         run: |

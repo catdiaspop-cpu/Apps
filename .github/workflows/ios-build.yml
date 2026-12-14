@@ -6,10 +6,6 @@ on:
     paths:
       - "app2/**"
       - ".github/workflows/ios-build.yml"
-  pull_request:
-    paths:
-      - "app2/**"
-      - ".github/workflows/ios-build.yml"
   workflow_dispatch:
 
 concurrency:
@@ -17,8 +13,8 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  test-core:
-    name: swift test (ARM64Core)
+  build:
+    name: Test core + unsigned IPA
     runs-on: macos-15
     defaults:
       run:
@@ -26,26 +22,14 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Show Swift / Xcode versions
+      - name: Show Xcode / Swift versions
         run: |
           xcode-select -p
           xcodebuild -version
           swift --version
 
-      - name: Run core unit tests
+      - name: Run core unit tests (ARM64Core)
         run: swift test
-
-  build-ipa:
-    name: Archive & unsigned IPA
-    runs-on: macos-15
-    defaults:
-      run:
-        working-directory: app2
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Show Xcode version
-        run: xcodebuild -version
 
       - name: Build unsigned IPA
         run: |

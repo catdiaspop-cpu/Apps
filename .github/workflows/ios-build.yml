@@ -1,0 +1,69 @@
+name: Build iOS IPA (unsigned)
+
+on:
+  push:
+    branches: ["**"]
+    paths:
+      - "app2/**"
+      - ".github/workflows/ios-build.yml"
+  pull_request:
+    paths:
+      - "app2/**"
+      - ".github/workflows/ios-build.yml"
+  workflow_dispatch:
+
+concurrency:
+  group: ios-build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test-core:
+    name: swift test (ARM64Core)
+    runs-on: macos-15
+    defaults:
+      run:
+        working-directory: app2
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Show Swift / Xcode versions
+        run: |
+          xcode-select -p
+          xcodebuild -version
+          swift --version
+
+      - name: Run core unit tests
+        run: swift test
+
+  build-ipa:
+    name: Archive & unsigned IPA
+    runs-on: macos-15
+    defaults:
+      run:
+        working-directory: app2
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Show Xcode version
+        run: xcodebuild -version
+
+      - name: Build unsigned IPA
+        run: |
+          chmod +x scripts/build-unsinged-ipa.sh
+          ./scripts/build-unsinged-ipa.sh Release
+
+      - name: Verify IPA contents
+        run: |
+          ls -lh build/ARM64Sandbox.ipa
+          unzip -l build/ARM64Sandbox.ipa | head -30
+          test -f build/Payload/ARM64Sandbox.app/ARM64Sandbox
+          file build/Payload/ARM64Sandbox.app/ARM64Sandbox
+          plutil -p build/Payload/ARM64Sandbox.app/Info.plist | head -20
+
+      - name: Upload IPA artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ARM64Sandbox-unsigned-ipa
+          path: app2/build/ARM64Sandbox.ipa
+          if-no-files-found: error
+          retention-days: 30

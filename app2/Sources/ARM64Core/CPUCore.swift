@@ -32,7 +32,7 @@ extension CPU {
     }
 
     @inline(__always)
-    func setNZCV(_ flags: (n: Bool, z: Bool, c: Bool, v: Bool)) {
+    func setNZCV(_ flags: (result: UInt64, n: Bool, z: Bool, c: Bool, v: Bool)) {
         regs.n = flags.n
         regs.z = flags.z
         regs.c = flags.c

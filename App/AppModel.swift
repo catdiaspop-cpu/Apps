@@ -70,6 +70,8 @@ final class AppModel: ObservableObject {
         streamTask = Task { await runAgent() }
     }
 
+    var jsBridgeStatus: String { js.bridgeStatus }
+
     func runJavaScript(_ script: String) {
         let trimmed = script.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }

@@ -368,7 +368,7 @@ struct PreviewView: View {
                 }
 
                 if !model.jsOutput.isEmpty || !script.isEmpty {
-                    DisclosureGroup("JS / сборка", isExpanded: $consoleExpanded) {
+                    DisclosureGroup("JS / сборка · \(model.jsBridgeStatus)", isExpanded: $consoleExpanded) {
                         ScrollView {
                             VStack(alignment: .leading, spacing: 6) {
                                 ForEach(Array(model.jsOutput.suffix(6).enumerated()), id: \.offset) { _, line in

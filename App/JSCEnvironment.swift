@@ -19,6 +19,7 @@ final class JSCEnvironment {
     private let workspace: WorkspaceStore
     private let logs = JSCLogBuffer()
     private var bridgeInstalled = false
+    private(set) var bridgeStatus = "не проверен"
 
     init(workspace: WorkspaceStore) {
         self.workspace = workspace
@@ -41,7 +42,7 @@ final class JSCEnvironment {
         let started = Date()
         logs.entries.removeAll()
         guard bridgeInstalled else {
-            return JSCRunResult(output: "", error: "Мост JSC не установлен.", duration: 0)
+            return JSCRunResult(output: "", error: "Мост JSC не установлен (\(bridgeStatus)). Проверьте, что JavaScriptCore доступен на этом устройстве.", duration: 0)
         }
         context.exception = nil
 
@@ -80,6 +81,7 @@ final class JSCEnvironment {
         }
         context.evaluateScript(prelude)
         bridgeInstalled = context.objectForKeyedSubscript("__bridge") != nil
+        bridgeStatus = bridgeInstalled ? "мост доступен" : "мост не установлен"
     }
 
     private static func handle(action: String, payload: [String: Any], workspace: WorkspaceStore, logs: JSCLogBuffer) -> String {

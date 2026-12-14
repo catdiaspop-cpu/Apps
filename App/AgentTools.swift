@@ -5,17 +5,20 @@ enum ToolError: LocalizedError {
     case unknownTool(String)
     case invalidURL
     case noBuildEntry
+    case unsupportedCommand(String)
 
     var errorDescription: String? {
         switch self {
         case .invalidArguments:
             return "Некорректные аргументы инструмента."
         case .unknownTool(let name):
-            return "Неизвестный инструмент: \(name)."
+            return "Неизвестный инструмент: \(name). Доступны: read_file, write_file, edit_lines, delete_file, mkdir, list_dir, search_files, web_search, web_fetch, run_js, build_app, run_command."
         case .invalidURL:
             return "Некорректный URL."
         case .noBuildEntry:
             return "В workspace нет index.html или src/main.js для сборки."
+        case .unsupportedCommand(let command):
+            return "Команда «\(command)» не поддерживается. Доступны: ls, cat, head, tail, grep, wc."
         }
     }
 }
@@ -99,6 +102,15 @@ enum AgentTools {
                 required: []
             ),
             function(
+                name: "run_command",
+                description: "Запускает ограниченную команду над workspace: ls, cat, head, tail, grep, wc. Исполняются только операции с файлами — внешних процессов нет.",
+                properties: [
+                    "command": ["type": "string", "description": "Например: cat README.md, ls, grep TODO src"],
+                    "path": ["type": "string", "description": "Папка для ls/grep (по умолчанию корень workspace)."]
+                ],
+                required: ["command"]
+            ),
+            function(
                 name: "web_search",
                 description: "Ищет информацию в интернете.",
                 properties: [
@@ -164,6 +176,9 @@ enum AgentTools {
             let hits = try workspace.search(path, query: query)
             if hits.isEmpty { return "Совпадений не найдено." }
             return hits.joined(separator: "\n")
+        case "run_command":
+            guard let command = args["command"] as? String else { throw ToolError.invalidArguments }
+            return try runCommand(command, workspace: workspace)
         case "run_js":
             guard let script = args["script"] as? String else { throw ToolError.invalidArguments }
             let environment = jsEnvironment ?? JSCEnvironment(workspace: workspace)
@@ -351,6 +366,54 @@ enum AgentTools {
         return (name, String(tag[valueRange]))
     }
 
+    /// Ограниченный «shell» поверх workspace: только операции с файлами.
+    private static func runCommand(_ raw: String, workspace: WorkspaceStore) throws -> String {
+        let parts = raw.split(separator: " ").map(String.init)
+        guard let head = parts.first?.lowercased() else { throw ToolError.invalidArguments }
+        let rest = Array(parts.dropFirst())
+
+        switch head {
+        case "ls":
+            let path = rest.first ?? ""
+            let entries = try workspace.list(path)
+            if entries.isEmpty { return "Папка пуста." }
+            return entries.map { $0.isDirectory ? "📁 \($0.name)/" : "📄 \($0.name)" }.joined(separator: "\n")
+        case "cat":
+            guard let path = rest.first else { throw ToolError.invalidArguments }
+            let content = try workspace.read(path)
+            return String(content.prefix(12_000))
+        case "head", "tail":
+            var limit = 40
+            var path: String?
+            var index = 0
+            while index < rest.count {
+                if rest[index] == "-n", index + 1 < rest.count, let value = Int(rest[index + 1]) {
+                    limit = value
+                    index += 2
+                    continue
+                }
+                if path == nil { path = rest[index] }
+                index += 1
+            }
+            guard let path else { throw ToolError.invalidArguments }
+            let lines = try workspace.read(path).split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
+            let slice = head == "head" ? Array(lines.prefix(limit)) : Array(lines.suffix(limit))
+            return slice.joined(separator: "\n")
+        case "grep":
+            guard let query = rest.first else { throw ToolError.invalidArguments }
+            let path = rest.dropFirst().first ?? ""
+            let hits = try workspace.search(path, query: query)
+            if hits.isEmpty { return "Совпадений не найдено." }
+            return hits.prefix(50).joined(separator: "\n")
+        case "wc":
+            guard let path = rest.last else { throw ToolError.invalidArguments }
+            let content = try workspace.read(path)
+            return "\(content.split(separator: "\n").count) строк, \(content.count) символов"
+        default:
+            throw ToolError.unsupportedCommand(head)
+        }
+    }
+
     private static func function(
         name: String,
         description: String,
@@ -373,44 +436,105 @@ enum AgentTools {
 }
 
 enum WebTools {
+    private static let userAgent = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Safari/605.1.15"
+
     static func search(_ query: String) async throws -> String {
         let encoded = query.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? query
-        guard let url = URL(string: "https://html.duckduckgo.com/html/?q=\(encoded)") else {
-            throw ToolError.invalidURL
-        }
-
-        var request = URLRequest(url: url)
-        request.setValue("Mozilla/5.0", forHTTPHeaderField: "User-Agent")
-
-        let (data, response) = try await URLSession.shared.data(for: request)
-        guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
-            throw ToolError.invalidURL
-        }
-        guard let html = String(data: data, encoding: .utf8) else {
-            return "Результаты не найдены."
-        }
-
-        let pattern = #"<a[^>]+class="result__a"[^>]*href="([^"]+)"[^>]*>(.*?)</a>"#
-        guard let regex = try? NSRegularExpression(pattern: pattern, options: [.dotMatchesLineSeparators]) else {
-            return "Результаты не найдены."
-        }
-
-        let range = NSRange(html.startIndex..<html.endIndex, in: html)
-        let matches = regex.matches(in: html, range: range)
-        var lines: [String] = []
-        for match in matches.prefix(5) {
-            guard match.numberOfRanges >= 3,
-                  let titleRange = Range(match.range(at: 2), in: html),
-                  let urlRange = Range(match.range(at: 1), in: html) else { continue }
-            let title = String(html[titleRange])
-                .replacingOccurrences(of: "<[^>]+>", with: "", options: .regularExpression)
-                .trimmingCharacters(in: .whitespacesAndNewlines)
-            let link = String(html[urlRange])
-            if !title.isEmpty {
-                lines.append("• \(title)\n\(link)")
+        let endpoints = [
+            "https://html.duckduckgo.com/html/?q=",
+            "https://lite.duckduckgo.com/lite/?q="
+        ]
+        for endpoint in endpoints {
+            guard let url = URL(string: endpoint + encoded) else { continue }
+            var request = URLRequest(url: url)
+            request.setValue(userAgent, forHTTPHeaderField: "User-Agent")
+            do {
+                let (data, response) = try await URLSession.shared.data(for: request)
+                guard let http = response as? HTTPURLResponse,
+                      (200..<300).contains(http.statusCode),
+                      let html = String(data: data, encoding: .utf8) else { continue }
+                let results = parse(html)
+                if !results.isEmpty { return format(results) }
+            } catch {
+                continue
             }
         }
-        return lines.isEmpty ? "Результаты не найдены." : lines.joined(separator: "\n")
+        return "Результаты не найдены."
+    }
+
+    // MARK: - Разбор выдачи
+
+    private struct Result {
+        var title: String
+        var url: String
+        var snippet: String
+    }
+
+    private static func parse(_ html: String) -> [Result] {
+        var results: [Result] = []
+        let anchorPatterns = [
+            #"<a[^>]*class="[^"]*(?:result__a|result-link)[^"]*"[^>]*href="([^"]+)"[^>]*>(.*?)</a>"#,
+            #"<a[^>]*href="([^"]+)"[^>]*class="[^"]*(?:result__a|result-link)[^"]*"[^>]*>(.*?)</a>"#
+        ]
+        for pattern in anchorPatterns {
+            guard let regex = try? NSRegularExpression(pattern: pattern, options: [.dotMatchesLineSeparators]) else { continue }
+            let range = NSRange(html.startIndex..<html.endIndex, in: html)
+            for match in regex.matches(in: html, range: range) {
+                guard match.numberOfRanges >= 3,
+                      let linkRange = Range(match.range(at: 1), in: html),
+                      let titleRange = Range(match.range(at: 2), in: html) else { continue }
+                let title = plainText(String(html[titleRange]))
+                let link = decodeRedirect(String(html[linkRange]))
+                guard !title.isEmpty, link.hasPrefix("http") else { continue }
+                results.append(Result(title: title, url: link, snippet: ""))
+            }
+            if !results.isEmpty { break }
+        }
+
+        var snippets: [String] = []
+        if let regex = try? NSRegularExpression(
+            pattern: #"<(?:a|div|td)[^>]*class="[^"]*(?:result__snippet|result-snippet)[^"]*"[^>]*>(.*?)</(?:a|div|td)>"#,
+            options: [.dotMatchesLineSeparators]
+        ) {
+            let range = NSRange(html.startIndex..<html.endIndex, in: html)
+            for match in regex.matches(in: html, range: range) {
+                if match.numberOfRanges >= 2, let snippetRange = Range(match.range(at: 1), in: html) {
+                    snippets.append(plainText(String(html[snippetRange])))
+                }
+            }
+        }
+        if !snippets.isEmpty {
+            for index in results.indices where index < snippets.count {
+                results[index].snippet = snippets[index]
+            }
+        }
+        return results
+    }
+
+    private static func format(_ results: [Result]) -> String {
+        results.prefix(5).enumerated().map { index, result in
+            var line = "\(index + 1). \(result.title)\n\(result.url)"
+            if !result.snippet.isEmpty {
+                line += "\n   \(result.snippet)"
+            }
+            return line
+        }.joined(separator: "\n\n")
+    }
+
+    private static func decodeRedirect(_ link: String) -> String {
+        guard let components = URLComponents(string: link),
+              let target = components.queryItems?.first(where: { $0.name == "uddg" })?.value else {
+            return link
+        }
+        return target
+    }
+
+    private static func plainText(_ raw: String) -> String {
+        var text = raw.replacingOccurrences(of: "<[^>]+>", with: "", options: .regularExpression)
+        for pair in [("&amp;", "&"), ("&lt;", "<"), ("&gt;", ">"), ("&quot;", "\""), ("&#39;", "'"), ("&nbsp;", " ")] {
+            text = text.replacingOccurrences(of: pair.0, with: pair.1)
+        }
+        return text.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     static func fetch(_ rawURL: String) async throws -> String {

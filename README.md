@@ -11,6 +11,8 @@ iOS-приложение — стриминговый чат с агентом, 
 - **Провайдер** — Base URL, API-ключ (Keychain) и модель; кнопка загрузки списка моделей.
 - **JSC** — инструмент `run_js` выполняет JavaScript в JavaScriptCore; из JS доступен объект `fs`
   (`read`, `write`, `list`, `mkdir`, `remove`, `exists`). Ключи провайдеров в JSC не передаются.
+- **Python** — инструмент `run_python` выполняет Python 3 через Pyodide (WASM) внутри `WKWebView`;
+  интерпретатор скачивается с CDN при первом запуске, код изолирован и не имеет доступа к файлам workspace.
 - **Сборка** — инструмент `build_app` собирает статический бандл: локальные скрипты и стили
   встраиваются в `dist/index.html`, ресурсы копируются в `dist/assets/`. Если рядом с `package.json`
   есть `src/index.jsx` (и там указан `react`), бандл собирается как однофайловое React-приложение
@@ -19,7 +21,7 @@ iOS-приложение — стриминговый чат с агентом, 
 ## Инструменты агента
 
 `read_file`, `write_file`, `edit_lines`, `delete_file`, `mkdir`, `list_dir`, `search_files`,
-`web_search`, `web_fetch`, `run_js`, `build_app`.
+`web_search`, `web_fetch`, `run_js`, `run_python`, `build_app`, `run_command`.
 
 ## Сборка
 

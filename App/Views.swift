@@ -509,6 +509,12 @@ struct SettingsView: View {
                         .font(.caption.monospaced())
                         .foregroundStyle(.secondary)
                 }
+                Button("Проверить Python") {
+                    Task {
+                        let result = await model.testPython()
+                        diagnostics.append("Python: " + String(result.prefix(300)))
+                    }
+                }
                 Button("Проверить JSC") {
                     diagnostics.append(contentsOf: ["JSC: " + model.testJSC()])
                 }

@@ -15,6 +15,7 @@ final class AppModel: ObservableObject {
 
     let workspace: WorkspaceStore
     private let js: JSCEnvironment
+    private lazy var pyodide: PyodideRunner = PyodideRunner()
     private var client: ProviderClient
     private var streamTask: Task<Void, Never>?
 
@@ -76,6 +77,14 @@ final class AppModel: ObservableObject {
         let result = js.run("JSON.stringify({ bridge: typeof __bridge, sum: 1 + 1 })")
         if let error = result.error { return "Ошибка: \(error)" }
         return result.output.isEmpty ? "JSC вернул пустой результат." : result.output
+    }
+
+    func testPython() async -> String {
+        do {
+            return try await pyodide.run("print('hello from python')\nprint(6 * 7)")
+        } catch {
+            return "Ошибка: \(error.localizedDescription)"
+        }
     }
 
     func testSearch() async -> String {
@@ -181,7 +190,12 @@ final class AppModel: ObservableObject {
             for call in calls {
                 let result: String
                 do {
-                    result = try await AgentTools.execute(call, workspace: workspace, jsEnvironment: js)
+                    result = try await AgentTools.execute(
+                    call,
+                    workspace: workspace,
+                    jsEnvironment: js,
+                    pyodide: pyodide
+                )
                 } catch {
                     result = "Ошибка инструмента: \(error.localizedDescription)"
                 }

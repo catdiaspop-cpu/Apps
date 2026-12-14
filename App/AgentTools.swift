@@ -96,6 +96,14 @@ enum AgentTools {
                 required: ["script"]
             ),
             function(
+                name: "run_python",
+                description: "Выполняет Python 3 в Pyodide (WASM) внутри приложения. Код самодостаточный; доступа к файлам workspace нет.",
+                properties: [
+                    "code": ["type": "string", "description": "Код Python для запуска."]
+                ],
+                required: ["code"]
+            ),
+            function(
                 name: "build_app",
                 description: "Собирает статический бандл из workspace в папку dist (index.html с встроенными скриптами и стилями). Используйте перед превью.",
                 properties: [:],
@@ -129,7 +137,12 @@ enum AgentTools {
         ]
     }
 
-    static func execute(_ call: ToolCall, workspace: WorkspaceStore, jsEnvironment: JSCEnvironment? = nil) async throws -> String {
+    static func execute(
+        _ call: ToolCall,
+        workspace: WorkspaceStore,
+        jsEnvironment: JSCEnvironment? = nil,
+        pyodide: PyodideRunner? = nil
+    ) async throws -> String {
         guard let data = call.argumentsJSON.data(using: .utf8),
               let args = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
             throw ToolError.invalidArguments
@@ -187,6 +200,14 @@ enum AgentTools {
                 return "Ошибка JS (\(String(format: "%.2f", result.duration)) с): \(error)"
             }
             return result.output.isEmpty ? "JS выполнился без вывода." : result.output
+        case "run_python":
+            guard let code = args["code"] as? String else { throw ToolError.invalidArguments }
+            let runner = pyodide ?? PyodideRunner()
+            do {
+                return try await runner.run(code)
+            } catch {
+                return "Ошибка Python: \(error.localizedDescription)"
+            }
         case "build_app":
             return try buildApp(workspace: workspace)
         case "web_search":

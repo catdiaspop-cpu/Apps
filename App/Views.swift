@@ -460,6 +460,7 @@ struct SettingsView: View {
     @State private var apiKey: String
     @State private var modelName: String
     @State private var isLoading = false
+    @State private var diagnostics: [String] = []
 
     init() {
         let config = UserDefaults.standard.string(forKey: "providerBaseURL")
@@ -498,6 +499,33 @@ struct SettingsView: View {
                     }
                 }
                 .disabled(isLoading)
+            }
+
+            Section("Диагностика") {
+                ForEach(AgentTools.definitions().compactMap { tool in
+                    (tool["function"] as? [String: Any])?["name"] as? String
+                }, id: \.self) { name in
+                    Label(name, systemImage: "wrench.and.screwdriver")
+                        .font(.caption.monospaced())
+                        .foregroundStyle(.secondary)
+                }
+                Button("Проверить JSC") {
+                    diagnostics.append(contentsOf: ["JSC: " + model.testJSC()])
+                }
+                Button("Проверить поиск") {
+                    Task {
+                        let result = await model.testSearch()
+                        diagnostics.append("Поиск: " + String(result.prefix(400)))
+                    }
+                }
+                if !diagnostics.isEmpty {
+                    ForEach(diagnostics, id: \.self) { line in
+                        Text(line)
+                            .font(.caption2.monospaced())
+                            .foregroundStyle(.secondary)
+                            .lineLimit(4)
+                    }
+                }
             }
 
             Section("Доступные модели") {

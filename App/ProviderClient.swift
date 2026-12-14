@@ -48,85 +48,101 @@ final class ProviderClient {
         AsyncThrowingStream { continuation in
             Task {
                 do {
-                    let body: [String: Any] = [
-                        "model": config.model,
-                        "messages": messages.map(messageDictionary),
-                        "stream": true,
-                        "tools": tools,
-                        "tool_choice": "auto"
-                    ]
-
-                    let bodyData = try JSONSerialization.data(withJSONObject: body)
-                    let url = try endpoint("/chat/completions")
-                    var request = URLRequest(url: url)
-                    request.httpMethod = "POST"
-                    request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-                    request.setValue("Bearer \(config.apiKey)", forHTTPHeaderField: "Authorization")
-                    request.setValue("text/event-stream", forHTTPHeaderField: "Accept")
-                    request.httpBody = bodyData
-
-                    let (bytes, response) = try await URLSession.shared.bytes(for: request)
-                    try validate(response, nil)
-
-                    var accumulators: [Int: (id: String, name: String, arguments: String)] = [:]
-
-                    for try await line in bytes.lines {
-                        guard line.hasPrefix("data:") else { continue }
-                        let payload = String(line.dropFirst(5)).trimmingCharacters(in: .whitespaces)
-                        if payload == "[DONE]" { break }
-                        guard let payloadData = payload.data(using: .utf8) else { continue }
-                        guard let json = try JSONSerialization.jsonObject(with: payloadData) as? [String: Any] else { continue }
-
-                        let choices = json["choices"] as? [[String: Any]] ?? []
-                        let delta = choices.first?["delta"] as? [String: Any] ?? [:]
-                        let text = delta["content"] as? String ?? ""
-                        let rawCalls = delta["tool_calls"] as? [[String: Any]] ?? []
-
-                        for raw in rawCalls {
-                            let index = raw["index"] as? Int ?? 0
-                            let id = raw["id"] as? String ?? ""
-                            let function = raw["function"] as? [String: Any] ?? [:]
-                            let name = function["name"] as? String ?? ""
-                            let arguments = function["arguments"] as? String ?? ""
-                            var current = accumulators[index] ?? ("", "", "")
-                            if !id.isEmpty { current.0 = id }
-                            current.1 += name
-                            current.2 += arguments
-                            accumulators[index] = current
-                        }
-
-                        let usage = (json["usage"] as? [String: Any]).map { item in
-                            TokenUsage(
-                                promptTokens: item["prompt_tokens"] as? Int ?? 0,
-                                completionTokens: item["completion_tokens"] as? Int ?? 0,
-                                totalTokens: item["total_tokens"] as? Int ?? 0
-                            )
-                        }
-                        let finishReason = choices.first?["finish_reason"] as? String
-
-                        if !text.isEmpty || !rawCalls.isEmpty || usage != nil || finishReason != nil {
-                            let partials = accumulators
-                                .sorted { $0.key < $1.key }
-                                .map { index, value in
-                                    PartialToolCall(index: index, id: value.0, name: value.1, arguments: value.2)
-                                }
-                            continuation.yield(
-                                StreamChunk(
-                                    text: text,
-                                    toolCalls: partials,
-                                    usage: usage,
-                                    finishReason: finishReason
-                                )
-                            )
-                        }
+                    try await perform(continuation, messages: messages, tools: tools)
+                } catch let error as ProviderError {
+                    // Некоторые модели не умеют function calling: пробуем без tools.
+                    guard case .http(let status, let message) = error,
+                          status == 400,
+                          message.lowercased().contains("tool") else {
+                        continuation.finish(throwing: error)
+                        return
                     }
-
-                    continuation.finish()
-                } catch {
-                    continuation.finish(throwing: error)
+                    do {
+                        try await perform(continuation, messages: messages, tools: nil)
+                    } catch {
+                        continuation.finish(throwing: error)
+                    }
                 }
             }
         }
+    }
+
+    private func perform(
+        _ continuation: AsyncThrowingStream<StreamChunk, Error>.Continuation,
+        messages: [ChatMessage],
+        tools: [[String: Any]]?
+    ) async throws {
+        var body: [String: Any] = [
+            "model": config.model,
+            "messages": messages.map(messageDictionary),
+            "stream": true
+        ]
+        if let tools {
+            body["tools"] = tools
+            body["tool_choice"] = "auto"
+        }
+
+        let bodyData = try JSONSerialization.data(withJSONObject: body)
+        let url = try endpoint("/chat/completions")
+        var request = URLRequest(url: url)
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue("Bearer \(config.apiKey)", forHTTPHeaderField: "Authorization")
+        request.setValue("text/event-stream", forHTTPHeaderField: "Accept")
+        request.httpBody = bodyData
+
+        let (bytes, response) = try await URLSession.shared.bytes(for: request)
+        try validate(response, nil)
+
+        var accumulators: [Int: (id: String, name: String, arguments: String)] = [:]
+
+        for try await line in bytes.lines {
+            guard line.hasPrefix("data:") else { continue }
+            let payload = String(line.dropFirst(5)).trimmingCharacters(in: .whitespaces)
+            if payload == "[DONE]" { break }
+            guard let payloadData = payload.data(using: .utf8) else { continue }
+            guard let json = try JSONSerialization.jsonObject(with: payloadData) as? [String: Any] else { continue }
+
+            let choices = json["choices"] as? [[String: Any]] ?? []
+            let delta = choices.first?["delta"] as? [String: Any] ?? [:]
+            let text = delta["content"] as? String ?? ""
+            let rawCalls = delta["tool_calls"] as? [[String: Any]] ?? []
+
+            for raw in rawCalls {
+                let index = raw["index"] as? Int ?? 0
+                let id = raw["id"] as? String ?? ""
+                let function = raw["function"] as? [String: Any] ?? [:]
+                let name = function["name"] as? String ?? ""
+                let arguments = function["arguments"] as? String ?? ""
+                var current = accumulators[index] ?? ("", "", "")
+                if !id.isEmpty { current.0 = id }
+                current.1 += name
+                current.2 += arguments
+                accumulators[index] = current
+            }
+
+            let usage = (json["usage"] as? [String: Any]).map { item in
+                TokenUsage(
+                    promptTokens: item["prompt_tokens"] as? Int ?? 0,
+                    completionTokens: item["completion_tokens"] as? Int ?? 0,
+                    totalTokens: item["total_tokens"] as? Int ?? 0
+                )
+            }
+            let finishReason = choices.first?["finish_reason"] as? String
+
+            if !text.isEmpty || !rawCalls.isEmpty || usage != nil || finishReason != nil {
+                let partials = accumulators
+                    .sorted { $0.key < $1.key }
+                    .map { index, value in
+                        PartialToolCall(index: index, id: value.0, name: value.1, arguments: value.2)
+                    }
+                continuation.yield(
+                    StreamChunk(text: text, toolCalls: partials, usage: usage, finishReason: finishReason)
+                )
+            }
+        }
+
+        continuation.finish()
     }
 
     func messageDictionary(_ message: ChatMessage) -> [String: Any] {

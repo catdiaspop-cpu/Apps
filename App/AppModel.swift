@@ -72,6 +72,21 @@ final class AppModel: ObservableObject {
 
     var jsBridgeStatus: String { js.bridgeStatus }
 
+    func testJSC() -> String {
+        let result = js.run("JSON.stringify({ bridge: typeof __bridge, sum: 1 + 1 })")
+        if let error = result.error { return "Ошибка: \(error)" }
+        return result.output.isEmpty ? "JSC вернул пустой результат." : result.output
+    }
+
+    func testSearch() async -> String {
+        let call = ToolCall(id: "diagnostic", name: "web_search", argumentsJSON: #"{"query":"Apple Developer documentation"}"#)
+        do {
+            return try await AgentTools.execute(call, workspace: workspace, jsEnvironment: js)
+        } catch {
+            return "Ошибка: \(error.localizedDescription)"
+        }
+    }
+
     func runJavaScript(_ script: String) {
         let trimmed = script.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }

@@ -1,9 +1,11 @@
 import SwiftUI
+import UniformTypeIdentifiers
 import ARM64Core
 
 struct ContentView: View {
     @StateObject private var model = EmulatorModel()
     @State private var showMemorySheet = false
+    @State private var showBinaryImporter = false
 
     var body: some View {
         NavigationStack {
@@ -36,6 +38,34 @@ struct ContentView: View {
             .sheet(isPresented: $showMemorySheet) {
                 MemorySheetsView(model: model)
             }
+            .fileImporter(
+                isPresented: $showBinaryImporter,
+                allowedContentTypes: [.data],
+                allowsMultipleSelection: false
+            ) { result in
+                switch result {
+                case .success(let urls):
+                    guard let url = urls.first else { return }
+                    let hasScopedAccess = url.startAccessingSecurityScopedResource()
+                    defer {
+                        if hasScopedAccess { url.stopAccessingSecurityScopedResource() }
+                    }
+                    do {
+                        if let values = try? url.resourceValues(forKeys: [.fileSizeKey]),
+                           let size = values.fileSize,
+                           size > EmulatorModel.maximumRawBinarySize {
+                            model.showImportError("Файл больше 1 МиБ — импорт отклонён.")
+                            return
+                        }
+                        let data = try Data(contentsOf: url, options: .mappedIfSafe)
+                        model.loadRawBinary(data, name: url.deletingPathExtension().lastPathComponent)
+                    } catch {
+                        model.showImportError("Не удалось прочитать файл: \(error.localizedDescription)")
+                    }
+                case .failure(let error):
+                    model.showImportError("Не удалось открыть файл: \(error.localizedDescription)")
+                }
+            }
         }
         .preferredColorScheme(.dark)
     }
@@ -54,6 +84,12 @@ struct ContentView: View {
                 }
                 Spacer()
                 Menu {
+                    Button {
+                        showBinaryImporter = true
+                    } label: {
+                        Label("Импортировать .bin…", systemImage: "square.and.arrow.down")
+                    }
+                    Divider()
                     ForEach(DemoProgram.all) { program in
                         Button {
                             model.load(program)

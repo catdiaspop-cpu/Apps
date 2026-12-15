@@ -55,6 +55,7 @@ final class EmulatorModel: ObservableObject {
     private var runTimer: Timer?
     private var previousRegisters: [UInt64] = []
     private let batchSize = 25_000
+    static let maximumRawBinarySize = 1_048_576
 
     var isHalted: Bool { cpu.isHalted }
 
@@ -91,6 +92,52 @@ final class EmulatorModel: ObservableObject {
     func reset() {
         stop()
         load(program)
+    }
+
+    /// Loads a flat, little-endian AArch64 binary at 0x4000 (not an ELF file).
+    func loadRawBinary(_ data: Data, name: String) {
+        let bytes = [UInt8](data)
+        guard !bytes.isEmpty else {
+            showImportError("Файл пустой.")
+            return
+        }
+        guard bytes.count <= Self.maximumRawBinarySize else {
+            showImportError("Файл больше 1 МиБ — импорт отклонён.")
+            return
+        }
+        guard bytes.count % 4 == 0 else {
+            showImportError("Размер .bin должен быть кратен 4 байтам (инструкции AArch64).")
+            return
+        }
+        guard !(bytes.count >= 4 && bytes[0...3].elementsEqual([0x7F, 0x45, 0x4C, 0x46])) else {
+            showImportError("Это ELF-файл. Сейчас поддерживается только плоский AArch64 .bin.")
+            return
+        }
+
+        var words: [UInt32] = []
+        words.reserveCapacity(bytes.count / 4)
+        for i in stride(from: 0, to: bytes.count, by: 4) {
+            let word = UInt32(bytes[i])
+                | (UInt32(bytes[i + 1]) << 8)
+                | (UInt32(bytes[i + 2]) << 16)
+                | (UInt32(bytes[i + 3]) << 24)
+            words.append(word)
+        }
+        let title = name.isEmpty ? "Импортированный .bin" : name
+        let imported = DemoProgram(
+            id: "import-\(UUID().uuidString)",
+            title: title,
+            summary: "RAW AArch64 · вход 0x4000 · \(bytes.count) байт",
+            entry: 0x4000,
+            stackPointer: 0,
+            code: words
+        )
+        load(imported)
+    }
+
+    func showImportError(_ message: String) {
+        errorText = message
+        statusText = "Ошибка импорта"
     }
 
     private func attachConsoleHandler() {

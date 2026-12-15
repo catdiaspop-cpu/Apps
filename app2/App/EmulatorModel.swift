@@ -50,6 +50,8 @@ final class EmulatorModel: ObservableObject {
     @Published var pages: [PageRow] = []
     @Published var selectedPageAddress: UInt64?
     @Published var selectedPageBytes: [UInt8] = []
+    @Published var benchmarkResult = "Бенчмарк ещё не запускался"
+    @Published var isBenchmarking = false
 
     private var cpu: CPU
     private var runTimer: Timer?
@@ -138,6 +140,19 @@ final class EmulatorModel: ObservableObject {
     func showImportError(_ message: String) {
         errorText = message
         statusText = "Ошибка импорта"
+    }
+
+    func runBenchmark() {
+        guard !isBenchmarking, !isRunning else { return }
+        isBenchmarking = true
+        benchmarkResult = "Считаю… не сворачивай приложение"
+        Task {
+            let result = await Task.detached(priority: .userInitiated) {
+                EmulatorBenchmark.run()
+            }.value
+            benchmarkResult = result
+            isBenchmarking = false
+        }
     }
 
     private func attachConsoleHandler() {
@@ -285,5 +300,69 @@ final class EmulatorModel: ObservableObject {
 
     nonisolated private func hex64(_ value: UInt64) -> String {
         String(format: "0x%016llX", value)
+    }
+}
+
+/// Repeatable guest-code measurements; the CPU stays off the main/UI actor.
+private enum EmulatorBenchmark {
+    private static let instructionBudget = 500_000
+    private static let sampleCount = 3
+
+    static func run() -> String {
+        do {
+            let alu = try measure(code: [0x9100_0400, 0x17FF_FFFF], initialX1: nil)
+            let memory = try measure(
+                code: [0xF900_0020, 0xF940_0022, 0x17FF_FFFE],
+                initialX1: 0x8000
+            )
+            return [
+                "ARM64 Sandbox · Swift interpreter baseline",
+                ProcessInfo.processInfo.operatingSystemVersionString,
+                "ALU + branch: \(alu)",
+                "RAM load/store + branch: \(memory)",
+                "Each result is the median of \(sampleCount) runs × \(instructionBudget) guest instructions."
+            ].joined(separator: "\n")
+        } catch {
+            return "Бенчмарк завершился ошибкой: \(error)"
+        }
+    }
+
+    private static func measure(code: [UInt32], initialX1: UInt64?) throws -> String {
+        // Warm-up helps exclude first-use runtime costs from the timed samples.
+        let warmup = try makeCPU(code: code, initialX1: initialX1)
+        _ = try warmup.run(maxSteps: 50_000)
+
+        var rates: [Double] = []
+        rates.reserveCapacity(sampleCount)
+        for _ in 0..<sampleCount {
+            let cpu = try makeCPU(code: code, initialX1: initialX1)
+            let start = ProcessInfo.processInfo.systemUptime
+            _ = try cpu.run(maxSteps: instructionBudget)
+            let elapsed = max(ProcessInfo.processInfo.systemUptime - start, 0.000_001)
+            rates.append(Double(instructionBudget) / elapsed)
+        }
+        rates.sort()
+        let median = rates[rates.count / 2] / 1_000_000
+        return String(format: "%.3f M guest instr/s", median)
+    }
+
+    private static func makeCPU(code: [UInt32], initialX1: UInt64?) throws -> CPU {
+        let cpu = CPU()
+        try cpu.load(binary: code.flatMap { word in
+            [UInt8(truncatingIfNeeded: word),
+             UInt8(truncatingIfNeeded: word >> 8),
+             UInt8(truncatingIfNeeded: word >> 16),
+             UInt8(truncatingIfNeeded: word >> 24)]
+        }, at: 0x4000)
+        if let initialX1 {
+            cpu.memory.map(
+                address: 0x8000,
+                size: MemoryPage.size,
+                permissions: MemoryBus.permissionRead | MemoryBus.permissionWrite
+            )
+            cpu.regs.writeX(1, initialX1)
+        }
+        cpu.regs.pc = 0x4000
+        return cpu
     }
 }

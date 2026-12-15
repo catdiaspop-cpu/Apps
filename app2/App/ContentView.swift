@@ -13,6 +13,7 @@ struct ContentView: View {
                 VStack(spacing: 12) {
                     headerCard
                     controlBar
+                    BenchmarkCard(model: model)
                     DisassemblyCard(model: model)
                     RegistersCard(model: model)
                     ConsoleCard(text: model.consoleText)
@@ -170,6 +171,38 @@ struct ContentView: View {
                     .font(.caption.monospaced())
                     .foregroundStyle(.secondary)
             }
+        }
+        .padding(12)
+        .background(Color(white: 0.08), in: RoundedRectangle(cornerRadius: 14))
+    }
+}
+
+// MARK: - Benchmark
+
+struct BenchmarkCard: View {
+    @ObservedObject var model: EmulatorModel
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text("Скорость эмулятора")
+                    .font(.subheadline.weight(.semibold))
+                Spacer()
+                Button {
+                    model.runBenchmark()
+                } label: {
+                    Label(model.isBenchmarking ? "Тест…" : "Замерить", systemImage: "speedometer")
+                }
+                .font(.caption.weight(.semibold))
+                .disabled(model.isBenchmarking || model.isRunning)
+            }
+            Text("Тестирует ALU/ветвления и RAM отдельно, без отрисовки интерфейса.")
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+            Text(model.benchmarkResult)
+                .font(.caption.monospaced())
+                .textSelection(.enabled)
+                .frame(maxWidth: .infinity, alignment: .leading)
         }
         .padding(12)
         .background(Color(white: 0.08), in: RoundedRectangle(cornerRadius: 14))

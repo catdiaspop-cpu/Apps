@@ -112,7 +112,7 @@ struct ContentView: View {
                         .frame(maxWidth: .infinity)
                 }
                 .buttonStyle(.bordered)
-                .disabled(model.isRunning)
+                .disabled(model.isRunning || model.isHalted)
 
                 Button {
                     model.toggleRun()

@@ -56,6 +56,8 @@ final class EmulatorModel: ObservableObject {
     private var previousRegisters: [UInt64] = []
     private let batchSize = 25_000
 
+    var isHalted: Bool { cpu.isHalted }
+
     init() {
         self.program = DemoProgram.hello
         self.cpu = (try? DemoProgram.hello.instantiate()) ?? CPU()

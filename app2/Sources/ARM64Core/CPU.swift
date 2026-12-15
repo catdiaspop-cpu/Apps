@@ -79,6 +79,8 @@ public final class CPU {
 
     /// Executes exactly one instruction.
     public func step() throws {
+        // Do not fetch the next (zero-filled) word after a guest exit/HLT.
+        guard !halted else { return }
         let pc = regs.pc
         guard pc & 3 == 0 else { throw ExecutionError.unalignedPC(pc) }
         do {

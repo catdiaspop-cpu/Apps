@@ -1,0 +1,22 @@
+name: CuOS IPA
+on:
+  workflow_dispatch:
+  push:
+    paths: ['App4/**', '.github/workflows/cuos.yml']
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: macos-15-intel
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: command -v xcodegen || brew install xcodegen
+      - run: bash App4/build.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: CuOS-unsigned
+          path: App4/build/CuOS.ipa
+          if-no-files-found: error

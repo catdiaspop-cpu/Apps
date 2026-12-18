@@ -9,7 +9,8 @@ import SwiftUI
     @Published var file: URL?
     @Published var files: [URL] = []
     @Published var message = ""
-    @Published var undo: [Artboard] = [], redo: [Artboard] = []
+    @Published var undo: [Artboard] = []
+    @Published var redo: [Artboard] = []
     private var lastChange = Date.distantPast
     var index: Int? { board.layers.firstIndex { $0.id == selection } }
     func record(merge: Bool = false) {

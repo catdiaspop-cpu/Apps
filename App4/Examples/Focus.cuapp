@@ -1,0 +1,1 @@
+{"version":1,"id":"local.focus","title":"Фокус","icon":"target","widget":true,"script":"function draw(s,e){s.n=(s.n||0)+(e==='add'?1:0);return [Cu.button('Задач: '+s.n+'   +','add')]}"}

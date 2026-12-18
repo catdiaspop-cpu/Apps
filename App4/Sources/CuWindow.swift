@@ -2,6 +2,7 @@ import SwiftUI
 
 struct FloatingPanel: View {
     @EnvironmentObject var k: Kernel
+    @Environment(\.accessibilityReduceMotion) var reduce
     let p: Panel, app: Module, space: CGSize
     @GestureState private var drag = CGSize.zero
     @GestureState private var resize = CGSize.zero
@@ -12,7 +13,7 @@ struct FloatingPanel: View {
     }
     var body: some View {
         let baseW: CGFloat = min(space.width, max(232, CGFloat(p.width ?? 308)))
-        let baseH: CGFloat = min(space.height, max(148, CGFloat(p.height ?? (app.id == "settings" ? 440 : 236))))
+        let baseH: CGFloat = min(space.height, max(148, CGFloat(p.height ?? (["settings", "notes"].contains(app.id) ? 440 : 260))))
         let left = CGFloat(p.x) * (space.width - baseW)
         let top = CGFloat(p.y) * (space.height - baseH)
         let w = p.full ? space.width : min(space.width - left, max(232, baseW + resize.width))
@@ -40,6 +41,11 @@ struct FloatingPanel: View {
             }.background(.white.opacity(0.055))
             app.render(k).padding(12).frame(maxWidth: .infinity, maxHeight: .infinity).clipped()
         }.frame(width: w, height: h).matte(k.os.radius)
+            .overlay {
+                RoundedRectangle(cornerRadius: k.os.radius, style: .continuous)
+                    .strokeBorder(Color.accentColor.opacity(k.os.session.panels.last(where: { !$0.hidden })?.id == p.id ? 0.35 : 0))
+                    .allowsHitTesting(false)
+            }
             .overlay(alignment: .bottomTrailing) {
                 if !p.full {
                     Image(systemName: "arrow.down.right").font(.caption).frame(width: 32, height: 32)
@@ -57,11 +63,11 @@ struct FloatingPanel: View {
                             })
                 }
             }
-            .scaleEffect(p.hidden ? 0.82 : 1)
+            .scaleEffect(p.hidden && !reduce ? 0.82 : 1)
             .position(x: x + w/2, y: y + h/2)
-            .animation(.easeOut(duration: 0.18), value: p.full)
-            .animation(.easeOut(duration: 0.18), value: p.hidden)
-            .animation(.easeOut(duration: 0.15), value: p.x)
-            .animation(.easeOut(duration: 0.15), value: p.y)
+            .animation(reduce ? nil : .spring(duration: 0.33, bounce: 0.1), value: p.full)
+            .animation(reduce ? nil : .spring(duration: 0.33, bounce: 0.1), value: p.hidden)
+            .animation(reduce ? nil : .snappy(duration: 0.22), value: p.x)
+            .animation(reduce ? nil : .snappy(duration: 0.22), value: p.y)
     }
 }

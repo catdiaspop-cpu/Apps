@@ -11,9 +11,7 @@ struct Module: Identifiable {
 }
 @MainActor enum Catalog {
     static let apps: [Module] = [
-        Module("notes", "Заметки", "note.text") { k in
-            TextEditor(text: Binding(get: { k.os.session.note }, set: { k.os.session.note = $0 })).scrollContentBackground(.hidden)
-        },
+        Module("notes", "Заметки", "note.text") { _ in Notebook() },
         Module("timer", "Секундомер", "stopwatch") { k in
             VStack(spacing: 16) {
                 if let start = k.os.session.start {

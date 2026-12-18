@@ -6,6 +6,10 @@ import SwiftUI
     var body: some Scene {
         WindowGroup {
             Desktop().environmentObject(kernel).preferredColorScheme(.dark)
+                .task(id: kernel.os.session.note) {
+                    do { try await Task.sleep(for: .milliseconds(600)) } catch { return }
+                    UserDefaults.standard.set(try? JSONEncoder().encode(kernel.os), forKey: "desktop")
+                }
                 .onChange(of: phase) { _, state in
                     if state != .active { UserDefaults.standard.set(try? JSONEncoder().encode(kernel.os), forKey: "desktop") }
                 }
@@ -42,6 +46,7 @@ struct Wallpaper: View {
     }
 }
 struct Desktop: View {
+    @Environment(\.accessibilityReduceMotion) var reduce
     @EnvironmentObject var k: Kernel
     var body: some View {
         GeometryReader { g in
@@ -49,11 +54,7 @@ struct Desktop: View {
             let layout = wide ? AnyLayout(HStackLayout()) : AnyLayout(VStackLayout())
             layout {
                 VStack {
-                    HStack {
-                        Label(k.os.name, systemImage: "square.stack.3d.up.fill").bold().lineLimit(1)
-                        Spacer()
-                        Button { k.open("settings") } label: { Image(systemName: "gearshape").frame(width: 44, height: 40) }
-                    }.padding(.leading, 14).matte(k.os.radius)
+                    Island().zIndex(10)
                     GeometryReader { area in
                         ScrollView {
                             LazyVGrid(columns: [GridItem(.adaptive(minimum: 144))], spacing: 10) {
@@ -70,36 +71,22 @@ struct Desktop: View {
                         ForEach(k.os.session.panels) { p in
                             if let app = k.apps.first(where: { $0.id == p.id }) {
                                 FloatingPanel(p: p, app: app, space: area.size)
-                                    .opacity(p.hidden ? 0 : 1).allowsHitTesting(!p.hidden).accessibilityHidden(p.hidden)
+                                    .opacity(p.hidden ? 0 : 1)
+                                    .offset(x: wide && p.hidden && !reduce ? 74 : 0, y: !wide && p.hidden && !reduce ? 74 : 0)
+                                    .animation(reduce ? nil : .snappy(duration: 0.29), value: p.hidden)
+                                    .transition(.opacity.combined(with: .scale(scale: reduce ? 1 : 0.9))).allowsHitTesting(!p.hidden).accessibilityHidden(p.hidden)
                             }
                         }
                     }
                 }
-                Dock(vertical: wide)
-            }.padding(8).id(k.generation)
+                Dock(vertical: wide, length: wide ? g.size.height : g.size.width)
+            }.padding(8)
+            .animation(reduce ? nil : .spring(duration: 0.32, bounce: 0.13), value: k.os.session.panels.map(\.id))
+            .animation(reduce ? nil : .smooth, value: wide)
+            .id(k.generation)
         }.background { CuBackdrop() }
             .accentColor(Color(hue: k.os.hue, saturation: 0.32, brightness: 1))
-            .font(.system(size: 14, design: .rounded)).buttonStyle(.plain)
-    }
-}
-struct Dock: View {
-    @EnvironmentObject var k: Kernel
-    let vertical: Bool
-    var body: some View {
-        let stack = vertical ? AnyLayout(VStackLayout()) : AnyLayout(HStackLayout())
-        ScrollView(vertical ? .vertical : .horizontal, showsIndicators: false) {
-        stack {
-            ForEach(k.apps) { app in
-                Button { k.open(app.id) } label: {
-                    VStack(spacing: 3) {
-                        Image(systemName: app.icon).font(.system(size: 20)).frame(height: 26)
-                        Text(app.title).font(.system(size: 10)).lineLimit(1).minimumScaleFactor(0.7)
-                        Capsule().fill(Color.accentColor).frame(width: 14, height: 2)
-                            .opacity(k.os.session.panels.contains { $0.id == app.id } ? 1 : 0)
-                    }.frame(width: 54, height: 50).contentShape(Rectangle())
-                }
-            }
-        }.padding(7)
-        }.frame(width: vertical ? 70 : nil, height: vertical ? nil : 66).matte(k.os.radius)
+            .font(.system(size: 14, design: .rounded)).buttonStyle(SoftPress())
+            .statusBarHidden(true)
     }
 }

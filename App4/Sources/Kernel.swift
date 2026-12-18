@@ -9,6 +9,7 @@ struct Panel: Codable, Identifiable {
 struct Session: Codable {
     var panels: [Panel] = []
     var values: [String:String]?
+    var archive: [String]?
     var note = ""
     var start: Double?
 }

@@ -56,6 +56,10 @@ struct Desktop: View {
                 VStack {
                     Island().zIndex(10)
                     GeometryReader { area in
+                        if let board = k.os.design {
+                            let scale = max(0.01,min(area.size.width/320,area.size.height/240))
+                            LiveBoard(board: board,open:k.open).id(board.layers.map(\.id)).scaleEffect(scale).position(x: area.size.width/2,y:area.size.height/2)
+                        } else {
                         ScrollView {
                             LazyVGrid(columns: [GridItem(.adaptive(minimum: 144))], spacing: 10) {
                                 ForEach(k.os.widgets, id: \.self) { id in
@@ -67,6 +71,7 @@ struct Desktop: View {
                                     }
                                 }
                             }.padding(4)
+                        }
                         }
                         ForEach(k.os.session.panels) { p in
                             if let app = k.apps.first(where: { $0.id == p.id }) {
@@ -88,5 +93,6 @@ struct Desktop: View {
             .accentColor(Color(hue: k.os.hue, saturation: 0.32, brightness: 1))
             .font(.system(size: 14, design: .rounded)).buttonStyle(SoftPress())
             .statusBarHidden(true)
+            .fullScreenCover(isPresented: $k.studio) { Studio().environmentObject(k).buttonStyle(.automatic) }
     }
 }

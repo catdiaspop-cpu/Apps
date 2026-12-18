@@ -11,6 +11,7 @@ struct Module: Identifiable {
 }
 @MainActor enum Catalog {
     static let apps: [Module] = [
+        Module("studio", "CuStudio", "square.3.layers.3d") { _ in EmptyView() },
         Module("notes", "Заметки", "note.text") { _ in Notebook() },
         Module("timer", "Секундомер", "stopwatch") { k in
             VStack(spacing: 16) {

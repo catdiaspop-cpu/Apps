@@ -31,6 +31,8 @@ jobs:
           IOS_PROFILE_NAME: ${{ secrets.IOS_PROFILE_NAME }}
         run: |
           set -euo pipefail
+          BUILD_LOG="$RUNNER_TEMP/Grail-build.log"
+          trap 'status=$?; python3 -c '\''import pathlib,sys; p=pathlib.Path(sys.argv[1]); lines=p.read_text(errors="replace").splitlines()[-18:] if p.exists() else []; text=" ".join(lines).replace("%","%25").replace("\\r","%0D").replace("\\n","%0A"); print("::error title=Last build output::" + text)'\'' "$BUILD_LOG" || true; exit "$status"' ERR
           PROJECT="app6/GrailDemo.xcodeproj"
           ARCHIVE="$RUNNER_TEMP/GrailDemo.xcarchive"
           OUT="$RUNNER_TEMP/ipa-output"
@@ -67,7 +69,7 @@ jobs:
               CODE_SIGN_STYLE=Manual \
               DEVELOPMENT_TEAM="$IOS_TEAM_ID" \
               PROVISIONING_PROFILE_SPECIFIER="$IOS_PROFILE_NAME" \
-              CODE_SIGNING_ALLOWED=YES
+              CODE_SIGNING_ALLOWED=YES 2>&1 | tee "$BUILD_LOG"
 
             cat > "$RUNNER_TEMP/ExportOptions.plist" <<PLIST
           <?xml version="1.0" encoding="UTF-8"?>
@@ -93,7 +95,7 @@ jobs:
               -destination 'generic/platform=iOS' \
               -derivedDataPath "$RUNNER_TEMP/DerivedData" \
               CODE_SIGNING_ALLOWED=NO \
-              build
+              build 2>&1 | tee "$BUILD_LOG"
             APP="$RUNNER_TEMP/DerivedData/Build/Products/Release-iphoneos/GrailDemo.app"
             mkdir -p "$OUT/Payload"
             cp -R "$APP" "$OUT/Payload/GrailDemo.app"

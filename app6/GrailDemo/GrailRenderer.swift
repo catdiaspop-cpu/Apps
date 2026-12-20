@@ -21,7 +21,8 @@ final class GrailRenderer: NSObject, MTKViewDelegate {
     private let terrainDepthState: MTLDepthStencilState
     private let waterDepthState: MTLDepthStencilState
     private let terrainBuffer: MTLBuffer
-    private let terrainVertexCount: Int
+    private let indexBuffer: MTLBuffer
+    private let landIndexCount: Int
     private let triangleCount: Int
 
     private var cameraPosition = SIMD3<Float>(0, 17, 32)
@@ -49,13 +50,17 @@ final class GrailRenderer: NSObject, MTKViewDelegate {
               let fragmentFunction = library.makeFunction(name: "terrainFragment") else { return nil }
         self.commandQueue = commandQueue
 
-        let (vertices, terrainVertexCount, triangleCount) = Self.makeWorld()
-        self.terrainVertexCount = terrainVertexCount
+        let (vertices, indices, landIndexCount, triangleCount) = Self.makeWorld()
+        self.landIndexCount = landIndexCount
         self.triangleCount = triangleCount
         guard let buffer = device.makeBuffer(bytes: vertices,
                                              length: vertices.count * MemoryLayout<TerrainVertex>.stride,
-                                             options: .storageModeShared) else { return nil }
+                                             options: .storageModeShared),
+              let indicesBuffer = device.makeBuffer(bytes: indices,
+                                                   length: indices.count * MemoryLayout<UInt32>.stride,
+                                                   options: .storageModeShared) else { return nil }
         self.terrainBuffer = buffer
+        self.indexBuffer = indicesBuffer
 
         let descriptor = MTLRenderPipelineDescriptor()
         descriptor.label = "GRAIL · faceted terrain + procedural ocean"
@@ -144,10 +149,13 @@ final class GrailRenderer: NSObject, MTKViewDelegate {
         encoder.setFragmentBytes(&uniforms, length: MemoryLayout<FrameUniforms>.stride, index: 1)
 
         encoder.setDepthStencilState(terrainDepthState)
-        encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: terrainVertexCount)
+        encoder.drawIndexedPrimitives(type: .triangle, indexCount: landIndexCount,
+                                      indexType: .uint32, indexBuffer: indexBuffer, indexBufferOffset: 0)
 
         encoder.setDepthStencilState(waterDepthState)
-        encoder.drawPrimitives(type: .triangle, vertexStart: terrainVertexCount, vertexCount: 6)
+        encoder.drawIndexedPrimitives(type: .triangle, indexCount: 6,
+                                      indexType: .uint32, indexBuffer: indexBuffer,
+                                      indexBufferOffset: landIndexCount * MemoryLayout<UInt32>.stride)
         encoder.endEncoding()
         commandBuffer.present(drawable)
         commandBuffer.commit()
@@ -173,9 +181,9 @@ final class GrailRenderer: NSObject, MTKViewDelegate {
         cameraPosition.y = min(52, max(3, cameraPosition.y))
     }
 
-    // A compact, deterministic heightfield: quantized elevation creates the pixel-step relief;
-    // duplicated cell vertices keep lighting faceted without normal maps or texture fetches.
-    private static func makeWorld() -> ([TerrainVertex], Int, Int) {
+    // Indexed vertices are shared across neighboring cells: one transform per grid sample,
+    // while quantized elevation retains the stepped silhouette and contour character.
+    private static func makeWorld() -> ([TerrainVertex], [UInt32], Int, Int) {
         let cells = 192
         let size = cells + 1
         let step: Float = 1
@@ -183,49 +191,55 @@ final class GrailRenderer: NSObject, MTKViewDelegate {
         var heights = [Float](repeating: 0, count: size * size)
         for z in 0..<size {
             for x in 0..<size {
-                let worldX = start + Float(x) * step
-                let worldZ = start + Float(z) * step
-                heights[z * size + x] = heightAt(worldX, worldZ)
+                heights[z * size + x] = heightAt(start + Float(x) * step, start + Float(z) * step)
             }
         }
 
         var vertices: [TerrainVertex] = []
-        vertices.reserveCapacity(cells * cells * 6 + 6)
-        for z in 0..<cells {
-            for x in 0..<cells {
-                let x0 = start + Float(x) * step
-                let z0 = start + Float(z) * step
-                let x1 = x0 + step
-                let z1 = z0 + step
-                let p00 = SIMD3<Float>(x0, heights[z * size + x], z0)
-                let p10 = SIMD3<Float>(x1, heights[z * size + x + 1], z0)
-                let p01 = SIMD3<Float>(x0, heights[(z + 1) * size + x], z1)
-                let p11 = SIMD3<Float>(x1, heights[(z + 1) * size + x + 1], z1)
-                appendTriangle(p00, p01, p10, to: &vertices)
-                appendTriangle(p10, p01, p11, to: &vertices)
+        vertices.reserveCapacity(size * size + 4)
+        for z in 0..<size {
+            for x in 0..<size {
+                let left = heights[z * size + max(0, x - 1)]
+                let right = heights[z * size + min(cells, x + 1)]
+                let near = heights[max(0, z - 1) * size + x]
+                let far = heights[min(cells, z + 1) * size + x]
+                let normal = simd_normalize(SIMD3<Float>((left - right) / (2 * step), 1,
+                                                        (near - far) / (2 * step)))
+                let point = SIMD3<Float>(start + Float(x) * step,
+                                         heights[z * size + x],
+                                         start + Float(z) * step)
+                vertices.append(TerrainVertex(positionMaterial: SIMD4(point.x, point.y, point.z, 0),
+                                              normal: SIMD4(normal.x, normal.y, normal.z, 0)))
             }
         }
-        let terrainCount = vertices.count
 
-        // Two oversized triangles form one cheap animated water surface at sea level.
+        var indices: [UInt32] = []
+        indices.reserveCapacity(cells * cells * 6 + 6)
+        for z in 0..<cells {
+            for x in 0..<cells {
+                let p00 = UInt32(z * size + x)
+                let p10 = p00 + 1
+                let p01 = p00 + UInt32(size)
+                let p11 = p01 + 1
+                indices.append(contentsOf: [p00, p01, p10, p10, p01, p11])
+            }
+        }
+        let landIndexCount = indices.count
+
+        // Four indexed vertices make one animated, translucent ocean surface.
         let extent: Float = 154
         let sea: Float = -1.1
-        let a = SIMD3<Float>(-extent, sea, -extent)
-        let b = SIMD3<Float>( extent, sea, -extent)
-        let c = SIMD3<Float>( extent, sea,  extent)
-        let d = SIMD3<Float>(-extent, sea,  extent)
-        appendTriangle(a, d, b, material: 1, to: &vertices)
-        appendTriangle(b, d, c, material: 1, to: &vertices)
-        return (vertices, terrainCount, cells * cells * 2 + 2)
-    }
-
-    private static func appendTriangle(_ a: SIMD3<Float>, _ b: SIMD3<Float>, _ c: SIMD3<Float>,
-                                       material: Float = 0, to output: inout [TerrainVertex]) {
-        let normal = simd_normalize(simd_cross(b - a, c - a))
-        for point in [a, b, c] {
-            output.append(TerrainVertex(positionMaterial: SIMD4(point.x, point.y, point.z, material),
-                                        normal: SIMD4(normal.x, normal.y, normal.z, 0)))
+        let waterStart = UInt32(vertices.count)
+        for point in [SIMD3<Float>(-extent, sea, -extent),
+                      SIMD3<Float>( extent, sea, -extent),
+                      SIMD3<Float>( extent, sea,  extent),
+                      SIMD3<Float>(-extent, sea,  extent)] {
+            vertices.append(TerrainVertex(positionMaterial: SIMD4(point.x, point.y, point.z, 1),
+                                          normal: SIMD4(0, 1, 0, 0)))
         }
+        indices.append(contentsOf: [waterStart, waterStart + 3, waterStart + 1,
+                                    waterStart + 1, waterStart + 3, waterStart + 2])
+        return (vertices, indices, landIndexCount, landIndexCount / 3 + 2)
     }
 
     private static func heightAt(_ x: Float, _ z: Float) -> Float {

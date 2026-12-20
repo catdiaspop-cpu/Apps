@@ -68,7 +68,7 @@ struct ContentView: View {
                     .font(.system(size: 23, weight: .black, design: .rounded))
                     .tracking(1.1)
                     .foregroundStyle(.white)
-                Text("192² HEIGHTFIELD · FLAT SHADED · NO TEXTURES")
+                Text("192² HEIGHTFIELD · FACETED · NO TEXTURES")
                     .font(.system(size: 8, weight: .medium, design: .monospaced))
                     .tracking(1.2)
                     .foregroundStyle(.white.opacity(0.5))

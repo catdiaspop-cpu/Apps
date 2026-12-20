@@ -5,12 +5,12 @@ A native SwiftUI + Metal demo focused on a cheap, crisp-looking procedural lands
 ## What is rendered
 
 - A deterministic **192 × 192 heightfield** spanning roughly 192 world units.
-- Height is generated once on CPU from layered value noise, island falloff, and quantized elevation steps. Each terrain triangle has a flat normal, giving the world its pixel-step / low-poly relief.
-- Terrain and one broad ocean surface share a compact static vertex buffer. The renderer submits two draws total: one for the land and one for the water.
+- Height is generated once on CPU from layered value noise, island falloff, and quantized elevation steps. The stepped heightfield produces the pixel-relief silhouette; finite-difference normals keep lighting stable without normal maps.
+- The 193 × 193 grid uses shared indexed vertices, plus a four-vertex ocean plane in the same static buffer. The renderer submits two indexed draws total: one for land and one for water.
 - Altitude bands, rocky slopes, snow, contour accents, ocean ripples, lighting, and distance haze are shader-generated. There are no texture maps, per-object materials, runtime mesh rebuilds, or per-frame terrain allocations.
 - The mesh currently contains 73,728 land triangles plus the water surface.
 
-This is an intentionally bounded first renderer: every terrain triangle is currently submitted each frame. The savings come from a compact static mesh, flat-shaded vertices, two draw calls, and texture-free procedural shading—not a claim that all geometry is free. GPU-side visibility tiles and device profiling are the next optimization steps.
+This is an intentionally bounded first renderer: every terrain triangle is currently submitted each frame. The savings come from indexed vertex reuse, a compact static mesh, two draw calls, and texture-free procedural shading—not a claim that all geometry is free. GPU-side visibility tiles and device profiling are the next optimization steps.
 
 ## Controls
 

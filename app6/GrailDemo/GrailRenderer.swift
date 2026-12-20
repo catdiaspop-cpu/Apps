@@ -4,16 +4,10 @@ import MetalKit
 import simd
 import QuartzCore
 
-private struct CityVertex {
-    var position: SIMD3<Float>
-    var normal: SIMD3<Float>
-}
-
-private struct CityInstance {
-    // center.x, center.y, center.z, height
-    var positionHeight: SIMD4<Float>
-    // baseColor.r, baseColor.g, baseColor.b, width
-    var colorWidth: SIMD4<Float>
+private struct TerrainVertex {
+    // xyz + material selector; 0 = faceted terrain, 1 = ocean surface.
+    var positionMaterial: SIMD4<Float>
+    var normal: SIMD4<Float>
 }
 
 private struct FrameUniforms {
@@ -22,16 +16,17 @@ private struct FrameUniforms {
 }
 
 final class GrailRenderer: NSObject, MTKViewDelegate {
-    private let device: MTLDevice
     private let commandQueue: MTLCommandQueue
     private let renderPipeline: MTLRenderPipelineState
-    private let depthState: MTLDepthStencilState
-    private let vertexBuffer: MTLBuffer
-    private let instanceBuffer: MTLBuffer
-    private let instanceCount: Int
-    private var cameraPosition = SIMD3<Float>(0, 9, 19)
+    private let terrainDepthState: MTLDepthStencilState
+    private let waterDepthState: MTLDepthStencilState
+    private let terrainBuffer: MTLBuffer
+    private let terrainVertexCount: Int
+    private let triangleCount: Int
+
+    private var cameraPosition = SIMD3<Float>(0, 17, 32)
     private var yaw: Float = 0
-    private var pitch: Float = -0.18
+    private var pitch: Float = -0.28
     private var movement = SIMD2<Float>.zero
     private var pendingLook = SIMD2<Float>.zero
     private var lastTime = CACurrentMediaTime()
@@ -39,6 +34,7 @@ final class GrailRenderer: NSObject, MTKViewDelegate {
     private var fpsFrames = 0
     private var statsTimer: Float = 0
     private var wireframeEnabled = false
+
     var onStats: ((Double, Int) -> Void)?
     var wireframe: Bool {
         get { wireframeEnabled }
@@ -49,48 +45,59 @@ final class GrailRenderer: NSObject, MTKViewDelegate {
         guard let device = view.device,
               let commandQueue = device.makeCommandQueue(),
               let library = device.makeDefaultLibrary(),
-              let vertexFunction = library.makeFunction(name: "cityVertex"),
-              let fragmentFunction = library.makeFunction(name: "cityFragment") else { return nil }
-
-        self.device = device
+              let vertexFunction = library.makeFunction(name: "terrainVertex"),
+              let fragmentFunction = library.makeFunction(name: "terrainFragment") else { return nil }
         self.commandQueue = commandQueue
-        let (vertices, instances) = Self.makeCity()
-        self.instanceCount = instances.count
-        guard let vb = device.makeBuffer(bytes: vertices,
-                                         length: vertices.count * MemoryLayout<CityVertex>.stride,
-                                         options: .storageModeShared),
-              let ib = device.makeBuffer(bytes: instances,
-                                         length: instances.count * MemoryLayout<CityInstance>.stride,
-                                         options: .storageModeShared) else { return nil }
-        self.vertexBuffer = vb
-        self.instanceBuffer = ib
+
+        let (vertices, terrainVertexCount, triangleCount) = Self.makeWorld()
+        self.terrainVertexCount = terrainVertexCount
+        self.triangleCount = triangleCount
+        guard let buffer = device.makeBuffer(bytes: vertices,
+                                             length: vertices.count * MemoryLayout<TerrainVertex>.stride,
+                                             options: .storageModeShared) else { return nil }
+        self.terrainBuffer = buffer
 
         let descriptor = MTLRenderPipelineDescriptor()
-        descriptor.label = "Grail · single instanced city pass"
+        descriptor.label = "GRAIL · faceted terrain + procedural ocean"
         descriptor.vertexFunction = vertexFunction
         descriptor.fragmentFunction = fragmentFunction
         descriptor.colorAttachments[0].pixelFormat = view.colorPixelFormat
         descriptor.depthAttachmentPixelFormat = view.depthStencilPixelFormat
+        let color = descriptor.colorAttachments[0]!
+        color.isBlendingEnabled = true
+        color.rgbBlendOperation = .add
+        color.alphaBlendOperation = .add
+        color.sourceRGBBlendFactor = .sourceAlpha
+        color.destinationRGBBlendFactor = .oneMinusSourceAlpha
+        color.sourceAlphaBlendFactor = .one
+        color.destinationAlphaBlendFactor = .oneMinusSourceAlpha
         let vertexDescriptor = MTLVertexDescriptor()
-        vertexDescriptor.attributes[0].format = .float3
+        vertexDescriptor.attributes[0].format = .float4
         vertexDescriptor.attributes[0].offset = 0
         vertexDescriptor.attributes[0].bufferIndex = 0
-        vertexDescriptor.attributes[1].format = .float3
-        vertexDescriptor.attributes[1].offset = MemoryLayout<SIMD3<Float>>.stride
+        vertexDescriptor.attributes[1].format = .float4
+        vertexDescriptor.attributes[1].offset = MemoryLayout<SIMD4<Float>>.stride
         vertexDescriptor.attributes[1].bufferIndex = 0
-        vertexDescriptor.layouts[0].stride = MemoryLayout<CityVertex>.stride
+        vertexDescriptor.layouts[0].stride = MemoryLayout<TerrainVertex>.stride
         descriptor.vertexDescriptor = vertexDescriptor
         do {
             self.renderPipeline = try device.makeRenderPipelineState(descriptor: descriptor)
         } catch {
-            print("Grail pipeline creation failed: \(error)")
+            print("GRAIL terrain pipeline failed: \(error)")
             return nil
         }
-        let depthDescriptor = MTLDepthStencilDescriptor()
-        depthDescriptor.depthCompareFunction = .lessEqual
-        depthDescriptor.isDepthWriteEnabled = true
-        guard let depthState = device.makeDepthStencilState(descriptor: depthDescriptor) else { return nil }
-        self.depthState = depthState
+
+        let terrainDepthDescriptor = MTLDepthStencilDescriptor()
+        terrainDepthDescriptor.depthCompareFunction = .lessEqual
+        terrainDepthDescriptor.isDepthWriteEnabled = true
+        guard let terrainDepthState = device.makeDepthStencilState(descriptor: terrainDepthDescriptor) else { return nil }
+        self.terrainDepthState = terrainDepthState
+
+        let waterDepthDescriptor = MTLDepthStencilDescriptor()
+        waterDepthDescriptor.depthCompareFunction = .lessEqual
+        waterDepthDescriptor.isDepthWriteEnabled = false
+        guard let waterDepthState = device.makeDepthStencilState(descriptor: waterDepthDescriptor) else { return nil }
+        self.waterDepthState = waterDepthState
         super.init()
     }
 
@@ -103,9 +110,9 @@ final class GrailRenderer: NSObject, MTKViewDelegate {
     }
 
     func resetCamera() {
-        cameraPosition = SIMD3<Float>(0, 9, 19)
+        cameraPosition = SIMD3<Float>(0, 17, 32)
         yaw = 0
-        pitch = -0.18
+        pitch = -0.28
         pendingLook = .zero
     }
 
@@ -116,26 +123,31 @@ final class GrailRenderer: NSObject, MTKViewDelegate {
               let pass = view.currentRenderPassDescriptor,
               let commandBuffer = commandQueue.makeCommandBuffer(),
               let encoder = commandBuffer.makeRenderCommandEncoder(descriptor: pass) else { return }
+
         let now = CACurrentMediaTime()
         let dt = Float(min(now - lastTime, 1.0 / 20.0))
         lastTime = now
         updateCamera(dt: dt)
-
         let aspect = Float(max(1, view.drawableSize.width)) / Float(max(1, view.drawableSize.height))
-        var uniforms = FrameUniforms(viewProjection: Self.perspective(aspect: aspect) * Self.viewMatrix(eye: cameraPosition, yaw: yaw, pitch: pitch),
-                                     cameraAndTime: SIMD4(cameraPosition.x, cameraPosition.y, cameraPosition.z, Float(now)))
+        var uniforms = FrameUniforms(
+            viewProjection: Self.perspective(aspect: aspect) * Self.viewMatrix(eye: cameraPosition, yaw: yaw, pitch: pitch),
+            cameraAndTime: SIMD4(cameraPosition.x, cameraPosition.y, cameraPosition.z, Float(now))
+        )
 
-        encoder.label = "Grail · one call for the whole city"
+        encoder.label = "GRAIL · static heightfield"
         encoder.setRenderPipelineState(renderPipeline)
-        encoder.setDepthStencilState(depthState)
         encoder.setCullMode(.back)
         encoder.setFrontFacing(.counterClockwise)
         encoder.setTriangleFillMode(wireframeEnabled ? .lines : .fill)
-        encoder.setVertexBuffer(vertexBuffer, offset: 0, index: 0)
-        encoder.setVertexBuffer(instanceBuffer, offset: 0, index: 1)
-        encoder.setVertexBytes(&uniforms, length: MemoryLayout<FrameUniforms>.stride, index: 2)
-        encoder.setFragmentBytes(&uniforms, length: MemoryLayout<FrameUniforms>.stride, index: 2)
-        encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 36, instanceCount: instanceCount)
+        encoder.setVertexBuffer(terrainBuffer, offset: 0, index: 0)
+        encoder.setVertexBytes(&uniforms, length: MemoryLayout<FrameUniforms>.stride, index: 1)
+        encoder.setFragmentBytes(&uniforms, length: MemoryLayout<FrameUniforms>.stride, index: 1)
+
+        encoder.setDepthStencilState(terrainDepthState)
+        encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: terrainVertexCount)
+
+        encoder.setDepthStencilState(waterDepthState)
+        encoder.drawPrimitives(type: .triangle, vertexStart: terrainVertexCount, vertexCount: 6)
         encoder.endEncoding()
         commandBuffer.present(drawable)
         commandBuffer.commit()
@@ -144,8 +156,7 @@ final class GrailRenderer: NSObject, MTKViewDelegate {
         fpsFrames += 1
         statsTimer += dt
         if statsTimer >= 0.35 {
-            let fps = fpsAccumulator / Float(max(1, fpsFrames))
-            onStats?(Double(fps), instanceCount)
+            onStats?(Double(fpsAccumulator / Float(max(1, fpsFrames))), triangleCount)
             fpsAccumulator = 0
             fpsFrames = 0
             statsTimer = 0
@@ -154,69 +165,119 @@ final class GrailRenderer: NSObject, MTKViewDelegate {
 
     private func updateCamera(dt: Float) {
         yaw -= pendingLook.x * 0.0042
-        pitch = min(0.55, max(-0.72, pitch - pendingLook.y * 0.0032))
+        pitch = min(0.5, max(-0.72, pitch - pendingLook.y * 0.0032))
         pendingLook = .zero
         let forward = SIMD3<Float>(sin(yaw), 0, -cos(yaw))
         let right = SIMD3<Float>(cos(yaw), 0, sin(yaw))
-        let speed: Float = 18
-        cameraPosition += (forward * -movement.y + right * movement.x) * speed * dt
-        cameraPosition.y = min(38, max(3, cameraPosition.y))
+        cameraPosition += (forward * -movement.y + right * movement.x) * 19 * dt
+        cameraPosition.y = min(52, max(3, cameraPosition.y))
     }
 
-    private static func makeCity() -> ([CityVertex], [CityInstance]) {
-        var vertices: [CityVertex] = []
-        vertices.reserveCapacity(36)
-        let faces: [(SIMD3<Float>, SIMD3<Float>, SIMD3<Float>, SIMD3<Float>, SIMD3<Float>)] = [
-            (SIMD3(-0.5, -0.5,  0.5), SIMD3( 0.5, -0.5,  0.5), SIMD3( 0.5,  0.5,  0.5), SIMD3(-0.5,  0.5,  0.5), SIMD3(0, 0, 1)),
-            (SIMD3( 0.5, -0.5, -0.5), SIMD3(-0.5, -0.5, -0.5), SIMD3(-0.5,  0.5, -0.5), SIMD3( 0.5,  0.5, -0.5), SIMD3(0, 0, -1)),
-            (SIMD3( 0.5, -0.5,  0.5), SIMD3( 0.5, -0.5, -0.5), SIMD3( 0.5,  0.5, -0.5), SIMD3( 0.5,  0.5,  0.5), SIMD3(1, 0, 0)),
-            (SIMD3(-0.5, -0.5, -0.5), SIMD3(-0.5, -0.5,  0.5), SIMD3(-0.5,  0.5,  0.5), SIMD3(-0.5,  0.5, -0.5), SIMD3(-1, 0, 0)),
-            (SIMD3(-0.5,  0.5,  0.5), SIMD3( 0.5,  0.5,  0.5), SIMD3( 0.5,  0.5, -0.5), SIMD3(-0.5,  0.5, -0.5), SIMD3(0, 1, 0)),
-            (SIMD3(-0.5, -0.5, -0.5), SIMD3( 0.5, -0.5, -0.5), SIMD3( 0.5, -0.5,  0.5), SIMD3(-0.5, -0.5,  0.5), SIMD3(0, -1, 0))
-        ]
-        for face in faces {
-            let (a, b, c, d, normal) = face
-            for p in [a, b, c, a, c, d] { vertices.append(CityVertex(position: p, normal: normal)) }
-        }
-
-        var instances: [CityInstance] = []
-        let half = 34
-        let spacing: Float = 4.1
-        for z in -half...half {
-            for x in -half...half {
-                // A wide avenue grid creates readable sightlines without hand-authored LODs.
-                if (x % 9 == 0) || (z % 9 == 0) { continue }
-                let seed = hash(x &* 92821 &+ z &* 68917)
-                let width = 1.15 + unit(seed ^ 0xA511E9B3) * 1.35
-                let height = 3.5 + pow(unit(seed ^ 0x63D83595), 2.2) * 52
-                let px = Float(x) * spacing + (unit(seed ^ 0x9E3779B9) - 0.5) * 0.45
-                let pz = Float(z) * spacing + (unit(seed ^ 0x85EBCA6B) - 0.5) * 0.45
-                let tint = unit(seed ^ 0xC2B2AE35)
-                let color = SIMD4<Float>(0.12 + tint * 0.15,
-                                         0.21 + unit(seed ^ 0x27D4EB2F) * 0.19,
-                                         0.32 + unit(seed ^ 0x165667B1) * 0.26,
-                                         width)
-                instances.append(CityInstance(positionHeight: SIMD4(px, height * 0.5 - 0.12, pz, height), colorWidth: color))
+    // A compact, deterministic heightfield: quantized elevation creates the pixel-step relief;
+    // duplicated cell vertices keep lighting faceted without normal maps or texture fetches.
+    private static func makeWorld() -> ([TerrainVertex], Int, Int) {
+        let cells = 192
+        let size = cells + 1
+        let step: Float = 1
+        let start = -Float(cells) * step * 0.5
+        var heights = [Float](repeating: 0, count: size * size)
+        for z in 0..<size {
+            for x in 0..<size {
+                let worldX = start + Float(x) * step
+                let worldZ = start + Float(z) * step
+                heights[z * size + x] = heightAt(worldX, worldZ)
             }
         }
-        // A single ground instance shares the same cube and draw call.
-        instances.append(CityInstance(positionHeight: SIMD4(0, -0.32, 0, 0.35),
-                                      colorWidth: SIMD4(0.045, 0.075, 0.095, 300)))
-        return (vertices, instances)
+
+        var vertices: [TerrainVertex] = []
+        vertices.reserveCapacity(cells * cells * 6 + 6)
+        for z in 0..<cells {
+            for x in 0..<cells {
+                let x0 = start + Float(x) * step
+                let z0 = start + Float(z) * step
+                let x1 = x0 + step
+                let z1 = z0 + step
+                let p00 = SIMD3<Float>(x0, heights[z * size + x], z0)
+                let p10 = SIMD3<Float>(x1, heights[z * size + x + 1], z0)
+                let p01 = SIMD3<Float>(x0, heights[(z + 1) * size + x], z1)
+                let p11 = SIMD3<Float>(x1, heights[(z + 1) * size + x + 1], z1)
+                appendTriangle(p00, p01, p10, to: &vertices)
+                appendTriangle(p10, p01, p11, to: &vertices)
+            }
+        }
+        let terrainCount = vertices.count
+
+        // Two oversized triangles form one cheap animated water surface at sea level.
+        let extent: Float = 154
+        let sea: Float = -1.1
+        let a = SIMD3<Float>(-extent, sea, -extent)
+        let b = SIMD3<Float>( extent, sea, -extent)
+        let c = SIMD3<Float>( extent, sea,  extent)
+        let d = SIMD3<Float>(-extent, sea,  extent)
+        appendTriangle(a, d, b, material: 1, to: &vertices)
+        appendTriangle(b, d, c, material: 1, to: &vertices)
+        return (vertices, terrainCount, cells * cells * 2 + 2)
     }
 
-    private static func hash(_ value: Int) -> UInt32 {
-        var x = UInt32(truncatingIfNeeded: value)
-        x ^= x >> 16
-        x &*= 0x7feb352d
-        x ^= x >> 15
-        x &*= 0x846ca68b
-        x ^= x >> 16
-        return x
+    private static func appendTriangle(_ a: SIMD3<Float>, _ b: SIMD3<Float>, _ c: SIMD3<Float>,
+                                       material: Float = 0, to output: inout [TerrainVertex]) {
+        let normal = simd_normalize(simd_cross(b - a, c - a))
+        for point in [a, b, c] {
+            output.append(TerrainVertex(positionMaterial: SIMD4(point.x, point.y, point.z, material),
+                                        normal: SIMD4(normal.x, normal.y, normal.z, 0)))
+        }
     }
 
-    private static func unit(_ value: UInt32) -> Float {
-        Float(value & 0x00FF_FFFF) / Float(0x0100_0000)
+    private static func heightAt(_ x: Float, _ z: Float) -> Float {
+        let continental = fractalNoise(x * 0.012, z * 0.012, octaves: 4)
+        let ridgeNoise = fractalNoise(x * 0.032 + 71.3, z * 0.032 - 29.1, octaves: 3)
+        let detail = valueNoise(x * 0.11 - 12, z * 0.11 + 43)
+        let ridge = pow(1 - abs(ridgeNoise * 2 - 1), 2.2) * 25
+        let broad = (continental - 0.43) * 19
+        let raw = -3.0 + broad + ridge + (detail - 0.5) * 2.2
+        let radius = max(abs(x), abs(z)) / 96
+        let edgeT = min(1, max(0, (1.11 - radius) / 0.34))
+        let edge = edgeT * edgeT * (3 - 2 * edgeT)
+        let islandHeight = -3.1 + (raw + 3.1) * edge
+        let terrace: Float = 0.48
+        return (islandHeight / terrace).rounded() * terrace
+    }
+
+    private static func fractalNoise(_ x: Float, _ z: Float, octaves: Int) -> Float {
+        var amplitude: Float = 0.5
+        var frequency: Float = 1
+        var sum: Float = 0
+        var normalizer: Float = 0
+        for _ in 0..<octaves {
+            sum += valueNoise(x * frequency, z * frequency) * amplitude
+            normalizer += amplitude
+            frequency *= 2
+            amplitude *= 0.5
+        }
+        return sum / normalizer
+    }
+
+    private static func valueNoise(_ x: Float, _ z: Float) -> Float {
+        let ix = Int(x.rounded(.down))
+        let iz = Int(z.rounded(.down))
+        let fx0 = x - Float(ix)
+        let fz0 = z - Float(iz)
+        let fx = fx0 * fx0 * (3 - 2 * fx0)
+        let fz = fz0 * fz0 * (3 - 2 * fz0)
+        let a = lattice(ix, iz)
+        let b = lattice(ix + 1, iz)
+        let c = lattice(ix, iz + 1)
+        let d = lattice(ix + 1, iz + 1)
+        let top = a + (b - a) * fx
+        let bottom = c + (d - c) * fx
+        return top + (bottom - top) * fz
+    }
+
+    private static func lattice(_ x: Int, _ z: Int) -> Float {
+        var value = UInt32(truncatingIfNeeded: x &* 374_761_393 &+ z &* 668_265_263)
+        value = (value ^ (value >> 13)) &* 1_274_126_177
+        value ^= value >> 16
+        return Float(value & 0x00FF_FFFF) / Float(0x0100_0000)
     }
 
     private static func perspective(aspect: Float) -> simd_float4x4 {
@@ -224,7 +285,7 @@ final class GrailRenderer: NSObject, MTKViewDelegate {
         let y = 1 / tan(fov * 0.5)
         let x = y / max(0.1, aspect)
         let near: Float = 0.08
-        let far: Float = 420
+        let far: Float = 360
         let z = far / (near - far)
         return simd_float4x4(columns: (
             SIMD4(x, 0, 0, 0),

@@ -17,7 +17,7 @@ struct ContentView: View {
     @State private var lookDelta = CGSize.zero
     @State private var wireframe = false
     @State private var resetCamera = false
-    @State private var stats = RenderStats(fps: 0, instances: 0, drawCalls: 1)
+    @State private var stats = RenderStats(fps: 0, triangles: 0, drawCalls: 2)
 
     var body: some View {
         GeometryReader { proxy in
@@ -59,16 +59,16 @@ struct ContentView: View {
             VStack(alignment: .leading, spacing: 5) {
                 HStack(spacing: 8) {
                     Circle().fill(Color(red: 0.34, green: 0.95, blue: 0.83)).frame(width: 7, height: 7)
-                    Text("GRAIL / METAL")
+                    Text("GRAIL / TERRAFORM")
                         .font(.system(size: 11, weight: .bold, design: .monospaced))
                         .tracking(2.2)
                         .foregroundStyle(Color(red: 0.58, green: 0.94, blue: 0.87))
                 }
-                Text("CITY THROUGHPUT")
+                Text("PIXEL-STEP WORLD")
                     .font(.system(size: 23, weight: .black, design: .rounded))
                     .tracking(1.1)
                     .foregroundStyle(.white)
-                Text("INSTANCED WORLD · PROCEDURAL MATERIALS")
+                Text("192² HEIGHTFIELD · FLAT SHADED · NO TEXTURES")
                     .font(.system(size: 8, weight: .medium, design: .monospaced))
                     .tracking(1.2)
                     .foregroundStyle(.white.opacity(0.5))
@@ -97,7 +97,7 @@ struct ContentView: View {
             VirtualStick(value: $movement)
             Spacer()
             VStack(alignment: .trailing, spacing: 9) {
-                Text("\(stats.instances.formatted()) OBJECTS  ·  \(stats.drawCalls) DRAW CALL")
+                Text("\(stats.triangles.formatted()) TRIANGLES  ·  \(stats.drawCalls) DRAWS")
                     .font(.system(size: 8, weight: .semibold, design: .monospaced))
                     .tracking(0.7)
                     .foregroundStyle(.white.opacity(0.7))
@@ -206,7 +206,7 @@ private struct LookPad: View {
 
 struct RenderStats {
     var fps: Double
-    var instances: Int
+    var triangles: Int
     var drawCalls: Int
 }
 
@@ -229,11 +229,12 @@ private struct MetalSceneView: UIViewRepresentable {
         view.isPaused = false
         view.framebufferOnly = true
         view.backgroundColor = .black
+        view.clearColor = MTLClearColor(red: 0.035, green: 0.065, blue: 0.12, alpha: 1)
         guard let renderer = GrailRenderer(view: view) else { return view }
         let statsBinding = $stats
         renderer.onStats = { fps, count in
             DispatchQueue.main.async {
-                statsBinding.wrappedValue = RenderStats(fps: fps, instances: count, drawCalls: 1)
+                statsBinding.wrappedValue = RenderStats(fps: fps, triangles: count, drawCalls: 2)
             }
         }
         context.coordinator.renderer = renderer

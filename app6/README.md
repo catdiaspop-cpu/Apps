@@ -1,23 +1,29 @@
-# GRAIL — iPhone Metal throughput demo
+# GRAIL — procedural iPhone terrain renderer
 
-A native SwiftUI + Metal app with a small custom renderer. The scene is a deterministic procedural city built from a single indexed-by-instance cube mesh and a compact per-building buffer. The renderer submits the entire city in **one instanced draw call**; the facade windows and street markings are generated in the Metal fragment shader instead of being separate geometry or texture assets.
+A native SwiftUI + Metal demo focused on a cheap, crisp-looking procedural landscape.
+
+## What is rendered
+
+- A deterministic **192 × 192 heightfield** spanning roughly 192 world units.
+- Height is generated once on CPU from layered value noise, island falloff, and quantized elevation steps. Each terrain triangle has a flat normal, giving the world its pixel-step / low-poly relief.
+- Terrain and one broad ocean surface share a compact static vertex buffer. The renderer submits two draws total: one for the land and one for the water.
+- Altitude bands, rocky slopes, snow, contour accents, ocean ripples, lighting, and distance haze are shader-generated. There are no texture maps, per-object materials, runtime mesh rebuilds, or per-frame terrain allocations.
+- The mesh currently contains 73,728 land triangles plus the water surface.
+
+This is an intentionally bounded first renderer: every terrain triangle is currently submitted each frame. The savings come from a compact static mesh, flat-shaded vertices, two draw calls, and texture-free procedural shading—not a claim that all geometry is free. GPU-side visibility tiles and device profiling are the next optimization steps.
 
 ## Controls
 
-- Left virtual stick: move forward/back and strafe.
+- Left virtual stick: move across the landscape.
 - Drag on the right side: look around.
-- **WIREFRAME**: inspect the actual triangle workload.
-- Reset: return to the starting camera.
+- **WIREFRAME**: inspect the generated triangle surface.
+- Reset button: restore the starting camera.
 
-The top-right FPS is measured from frame deltas; object and draw-call counts are live. The city currently contains roughly 4,000 instances. This is a baseline for profiling, not a claim that arbitrary visible geometry is free: this first pass minimizes CPU submission and texture bandwidth, but still transforms every instance. The next real optimization milestone is GPU-side cluster visibility/compaction and measuring its cost on physical iPhones.
+## Build the iPhone IPA with GitHub Actions
 
-## Build IPA with GitHub Actions
+`.github/workflows/app6-ios.yml` builds `GrailDemo.ipa` on a macOS runner and uploads it as the `GRAIL-iPhone-IPA` Actions artifact. It runs on changes under `app6/` or from **Actions → app6 · GRAIL iOS → Run workflow**.
 
-`.github/workflows/app6-ios.yml` builds `GrailDemo.ipa` on a macOS GitHub Actions runner and publishes the `.ipa` itself as the `GRAIL-iPhone-IPA` workflow artifact (not a source ZIP).
-
-Run it from **Actions → app6 · GRAIL iOS → Run workflow** or push a change under `app6/`. The unsigned fallback is useful as a build artifact, but iOS will not install an unsigned IPA on a physical phone.
-
-For an installable Ad Hoc IPA, configure these repository Actions secrets:
+Without signing secrets, the workflow creates an **unsigned IPA**. It is a valid build output, but iOS will not install it on a physical phone. To export an installable Ad Hoc IPA, add these GitHub Actions secrets:
 
 - `IOS_CERTIFICATE_BASE64` — base64-encoded Apple Distribution `.p12`.
 - `IOS_CERTIFICATE_PASSWORD` — password for that `.p12`.
@@ -25,4 +31,4 @@ For an installable Ad Hoc IPA, configure these repository Actions secrets:
 - `IOS_TEAM_ID` — Apple Developer Team ID.
 - `IOS_PROFILE_NAME` — exact provisioning-profile name.
 
-Keep signing material in GitHub Secrets; do not commit it. The profile must include the intended iPhone's UDID for Ad Hoc installation. Without signing secrets, the workflow still creates and uploads a validly packaged but unsigned `.ipa`.
+The profile must include the intended iPhone's UDID. Keep signing materials in GitHub Secrets; never commit them.

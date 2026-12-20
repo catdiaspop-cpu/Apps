@@ -97,7 +97,7 @@ jobs:
             APP="$RUNNER_TEMP/DerivedData/Build/Products/Release-iphoneos/GrailDemo.app"
             mkdir -p "$OUT/Payload"
             cp -R "$APP" "$OUT/Payload/GrailDemo.app"
-            (cd "$OUT" && ditto -c -k --sequesterRsrc --keepParent Payload GrailDemo.ipa)
+            (cd "$OUT" && /usr/bin/zip -qry GrailDemo.ipa Payload)
             rm -rf "$OUT/Payload"
           fi
 
